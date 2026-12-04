@@ -72,6 +72,13 @@ const state = {
   simRunning: false,
   simInterval: null,
   lowStockFilterActive: false,
+  viewModes: {
+    inventory: 'cards',
+    buying: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'cards' : 'table',
+    sales: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'cards' : 'table',
+    terminals: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'cards' : 'table',
+    analytics: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'cards' : 'table'
+  },
   
   // Real-time totals (dynamically calculated from synced store sales)
   totalRevenue: 0,
@@ -93,13 +100,13 @@ const state = {
       name: 'Counter Register (POS-01)',
       location: 'Front Counter - Lane A',
       cashier: 'POS Counter Cashier',
-      status: 'ONLINE',
+      status: 'OFFLINE',
       ordersCount: 0,
       cashInDrawer: 0,
       cardTotal: 0,
       grossTotal: 0,
-      lastTxTime: 'Just now',
-      lastHeartbeatRaw: new Date().toISOString()
+      lastTxTime: 'Never',
+      lastHeartbeatRaw: null
     }
   ],
   notifications: []
@@ -303,27 +310,49 @@ CREATE TABLE IF NOT EXISTS public.terminals (
     terminal_id TEXT PRIMARY KEY,
     terminal_name TEXT NOT NULL DEFAULT 'Counter POS 01',
     cashier_name TEXT NOT NULL DEFAULT 'Store Cashier',
-    status TEXT NOT NULL DEFAULT 'ONLINE',
+    status TEXT NOT NULL DEFAULT 'OFFLINE',
     today_sales_count INTEGER DEFAULT 0,
     today_revenue NUMERIC(12,2) DEFAULT 0.00,
     drawer_cash NUMERIC(12,2) DEFAULT 0.00,
-    last_heartbeat TIMESTAMPTZ DEFAULT NOW()
+    last_heartbeat TIMESTAMPTZ DEFAULT NOW(),
+    pending_command TEXT DEFAULT NULL
+);
+
+ALTER TABLE public.terminals ADD COLUMN IF NOT EXISTS pending_command TEXT DEFAULT NULL;
+
+-- 3b. Create Store & Receipt Settings
+CREATE TABLE IF NOT EXISTS public.store_settings (
+    id INTEGER PRIMARY KEY DEFAULT 1,
+    store_name TEXT NOT NULL DEFAULT 'SUMITHURU ENTERPRICES',
+    address TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    email TEXT DEFAULT '',
+    tax_id TEXT DEFAULT '',
+    receipt_paper_width TEXT DEFAULT '80mm',
+    receipt_border_style TEXT DEFAULT 'Dashed',
+    receipt_header_align TEXT DEFAULT 'Center',
+    receipt_font_family TEXT DEFAULT 'Consolas',
+    receipt_footer TEXT DEFAULT '',
+    updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- 4. Enable Row Level Security & Policies
 ALTER TABLE public.items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.terminals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.store_settings ENABLE ROW LEVEL SECURITY;
 
 DO $$ BEGIN
     DROP POLICY IF EXISTS "Anon full access items" ON public.items;
     DROP POLICY IF EXISTS "Anon full access transactions" ON public.transactions;
     DROP POLICY IF EXISTS "Anon full access terminals" ON public.terminals;
+    DROP POLICY IF EXISTS "Anon full access store_settings" ON public.store_settings;
 END $$;
 
 CREATE POLICY "Anon full access items" ON public.items FOR ALL TO anon USING (true) WITH CHECK (true);
 CREATE POLICY "Anon full access transactions" ON public.transactions FOR ALL TO anon USING (true) WITH CHECK (true);
 CREATE POLICY "Anon full access terminals" ON public.terminals FOR ALL TO anon USING (true) WITH CHECK (true);
+CREATE POLICY "Anon full access store_settings" ON public.store_settings FOR ALL TO anon USING (true) WITH CHECK (true);
 
 -- 5. Enable Realtime Publications
 DO $$ BEGIN
@@ -335,6 +364,9 @@ DO $$ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND tablename = 'terminals') THEN
         ALTER PUBLICATION supabase_realtime ADD TABLE public.terminals;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND tablename = 'store_settings') THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.store_settings;
     END IF;
 END $$;`;
 
@@ -595,19 +627,37 @@ async function fetchCloudData() {
       .from('terminals')
       .select('*');
 
-    if (!termErr && cloudTerminals && cloudTerminals.length > 0) {
-      state.terminals = cloudTerminals.map((t, idx) => ({
-        id: t.terminal_id,
-        name: t.terminal_name || `Counter Register (${t.terminal_id})`,
-        location: idx === 0 ? 'Front Counter - Lane A' : `Counter ${idx + 1}`,
-        cashier: t.cashier_name || 'POS Cashier',
-        status: t.status || 'ONLINE',
-        ordersCount: parseInt(t.today_sales_count) || 0,
-        cashInDrawer: parseFloat(t.drawer_cash) || 0,
-        cardTotal: 0,
-        grossTotal: parseFloat(t.today_revenue) || 0,
-        lastTxTime: t.last_heartbeat ? new Date(t.last_heartbeat).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now'
-      }));
+    if (!termErr && cloudTerminals) {
+      if (cloudTerminals.length > 0) {
+        const now = Date.now();
+        state.terminals = cloudTerminals.map((t, idx) => {
+          let isOnline = (t.status || '').toUpperCase() === 'ONLINE';
+          if (!t.last_heartbeat) {
+            isOnline = false;
+          } else {
+            const diffMs = now - new Date(t.last_heartbeat).getTime();
+            if (isNaN(diffMs) || diffMs > 75000) isOnline = false;
+          }
+          return {
+            id: t.terminal_id,
+            name: t.terminal_name || `Counter Register (${t.terminal_id})`,
+            location: idx === 0 ? 'Front Counter - Lane A' : `Counter ${idx + 1}`,
+            cashier: t.cashier_name || 'POS Cashier',
+            status: isOnline ? 'ONLINE' : 'OFFLINE',
+            ordersCount: parseInt(t.today_sales_count) || 0,
+            cashInDrawer: parseFloat(t.drawer_cash) || 0,
+            cardTotal: 0,
+            grossTotal: parseFloat(t.today_revenue) || 0,
+            lastTxTime: t.last_heartbeat ? new Date(t.last_heartbeat).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Never',
+            lastHeartbeatRaw: t.last_heartbeat || null
+          };
+        });
+      } else {
+        (state.terminals || []).forEach(t => {
+          t.status = 'OFFLINE';
+          t.lastHeartbeatRaw = null;
+        });
+      }
     }
 
     recalculateMetrics();
@@ -752,14 +802,16 @@ function checkTerminalHeartbeats() {
   const now = Date.now();
   let changed = false;
   (state.terminals || []).forEach(t => {
+    let expectedStatus = 'OFFLINE';
     if (t.lastHeartbeatRaw) {
       const diffMs = now - new Date(t.lastHeartbeatRaw).getTime();
-      const isOnline = diffMs < 75000;
-      const expectedStatus = isOnline ? 'ONLINE' : 'OFFLINE';
-      if (t.status !== expectedStatus) {
-        t.status = expectedStatus;
-        changed = true;
+      if (!isNaN(diffMs) && diffMs < 75000) {
+        expectedStatus = 'ONLINE';
       }
+    }
+    if (t.status !== expectedStatus) {
+      t.status = expectedStatus;
+      changed = true;
     }
   });
   if (changed) {
@@ -768,6 +820,17 @@ function checkTerminalHeartbeats() {
   }
 }
 setInterval(checkTerminalHeartbeats, 15000);
+
+// Lightweight 30-second terminal heartbeat poll in case realtime misses an offline/online event
+setInterval(async () => {
+  if (!supabaseClient) return;
+  try {
+    const { data, error } = await supabaseClient.from('terminals').select('*');
+    if (!error && Array.isArray(data)) {
+      data.forEach(row => handleIncomingTerminalUpdate(row));
+    }
+  } catch (e) {}
+}, 30000);
 
 
 async function testAndConnectSupabase() {
@@ -844,23 +907,42 @@ function disconnectSupabase() {
   showLivePill("Disconnected from Cloud. Now in Local Mode.");
 }
 
+const _modalCloseTimers = new WeakMap();
+
+function openAnimatedModal(modalOrId) {
+  const modal = typeof modalOrId === 'string' ? document.getElementById(modalOrId) : modalOrId;
+  if (!modal) return;
+  const pending = _modalCloseTimers.get(modal);
+  if (pending) {
+    clearTimeout(pending);
+    _modalCloseTimers.delete(modal);
+  }
+  modal.classList.remove('closing', 'hidden');
+  modal.classList.add('flex');
+}
+
+function closeAnimatedModal(modalOrId) {
+  const modal = typeof modalOrId === 'string' ? document.getElementById(modalOrId) : modalOrId;
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('closing');
+  const timer = setTimeout(() => {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex', 'closing');
+    _modalCloseTimers.delete(modal);
+  }, 160);
+  _modalCloseTimers.set(modal, timer);
+}
+
 function openSqlModal() {
   const modal = document.getElementById('sqlSetupModal');
   const codeEl = document.getElementById('sqlScriptContent');
   if (codeEl) codeEl.textContent = SUPABASE_SETUP_SQL;
-  if (modal) {
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-  }
+  openAnimatedModal(modal);
   lucide.createIcons();
 }
 
 function closeSqlModal() {
-  const modal = document.getElementById('sqlSetupModal');
-  if (modal) {
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
-  }
+  closeAnimatedModal('sqlSetupModal');
 }
 
 function copySqlScript() {
@@ -874,6 +956,138 @@ function copySqlScript() {
   });
 }
 
+const SECTION_VIEW_CONFIG = {
+  inventory: { cardId: 'inventoryCardGrid', tableId: 'inventoryTableViewContainer', btnCardsId: 'btnViewCards', btnTableId: 'btnViewTable' },
+  buying: { cardId: 'buyingCardGrid', tableId: 'buyingTableViewContainer', btnCardsId: 'btnViewCards-buying', btnTableId: 'btnViewTable-buying' },
+  sales: { cardId: 'salesCardGrid', tableId: 'salesTableViewContainer', btnCardsId: 'btnViewCards-sales', btnTableId: 'btnViewTable-sales' },
+  terminals: { cardId: 'terminalReconCardGrid', tableId: 'terminalTableViewContainer', btnCardsId: 'btnViewCards-terminals', btnTableId: 'btnViewTable-terminals' },
+  analytics: { cardId: 'analyticsCardGrid', tableId: 'analyticsTableViewContainer', btnCardsId: 'btnViewCards-analytics', btnTableId: 'btnViewTable-analytics' }
+};
+
+function applySectionViewVisibility(section) {
+  const cfg = SECTION_VIEW_CONFIG[section];
+  if (!cfg) return;
+  const mode = state.viewModes?.[section] || 'cards';
+  const gridEl = document.getElementById(cfg.cardId);
+  const tableEl = document.getElementById(cfg.tableId);
+  const btnCards = document.getElementById(cfg.btnCardsId);
+  const btnTable = document.getElementById(cfg.btnTableId);
+
+  const activeCls = 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm';
+  const idleCls = 'px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition';
+
+  if (mode === 'cards') {
+    if (gridEl) gridEl.classList.remove('hidden');
+    if (tableEl) tableEl.classList.add('hidden');
+    if (btnCards) btnCards.className = activeCls;
+    if (btnTable) btnTable.className = idleCls;
+  } else {
+    if (gridEl) gridEl.classList.add('hidden');
+    if (tableEl) tableEl.classList.remove('hidden');
+    if (btnCards) btnCards.className = idleCls;
+    if (btnTable) btnTable.className = activeCls;
+  }
+}
+
+function switchSectionView(section, mode) {
+  if (!state.viewModes) state.viewModes = {};
+  state.viewModes[section] = mode;
+  applySectionViewVisibility(section);
+  if (section === 'inventory') {
+    if (mode === 'cards') renderInventoryCards(); else renderInventoryTable();
+  } else if (section === 'buying') {
+    renderPurchasesTable();
+  } else if (section === 'sales') {
+    renderSalesTable();
+  } else if (section === 'terminals') {
+    renderTerminalCards();
+  } else if (section === 'analytics') {
+    renderItemAnalyticsTable();
+  }
+  lucide.createIcons();
+}
+
+function applyAllSectionViewModes() {
+  Object.keys(SECTION_VIEW_CONFIG).forEach(sec => applySectionViewVisibility(sec));
+}
+
+let _stickyLastScrollY = 0;
+
+function resetSmartStickyBars(scrollToTop = false) {
+  const container = document.getElementById('workspaceScrollContainer');
+  if (!container) return;
+  if (scrollToTop) container.scrollTop = 0;
+  _stickyLastScrollY = container.scrollTop;
+
+  document.querySelectorAll('.smart-sticky-bar').forEach(bar => {
+    bar.classList.remove('is-floating', 'is-hidden-scroll');
+    delete bar.dataset.restTop;
+  });
+
+  // Measure resting offsets while unpinned
+  requestAnimationFrame(() => {
+    const cRect = container.getBoundingClientRect();
+    document.querySelectorAll(`#tab-${state.activeTab} .smart-sticky-bar`).forEach(bar => {
+      if (bar.offsetParent !== null) {
+        const bRect = bar.getBoundingClientRect();
+        bar.dataset.restTop = String(Math.max(0, Math.round(bRect.top - cRect.top + container.scrollTop - 16)));
+      }
+    });
+  });
+}
+
+function initSmartStickyScroll() {
+  const container = document.getElementById('workspaceScrollContainer');
+  if (!container) return;
+
+  resetSmartStickyBars(false);
+  window.addEventListener('resize', () => {
+    if (container.scrollTop < 12) resetSmartStickyBars(false);
+  });
+
+  container.addEventListener('scroll', () => {
+    const cur = container.scrollTop;
+    const delta = cur - _stickyLastScrollY;
+    if (Math.abs(delta) < 3 && cur > 12) return;
+
+    const scrollingUp = delta < -2;
+    const scrollingDown = delta > 4;
+    _stickyLastScrollY = Math.max(0, cur);
+
+    const bars = Array.from(document.querySelectorAll(`#tab-${state.activeTab} .smart-sticky-bar`))
+      .filter(el => el.offsetParent !== null);
+    if (bars.length === 0) return;
+
+    const cRect = container.getBoundingClientRect();
+    const passed = [];
+    for (const bar of bars) {
+      if (!bar.dataset.restTop && !bar.classList.contains('is-floating')) {
+        const bRect = bar.getBoundingClientRect();
+        bar.dataset.restTop = String(Math.max(0, Math.round(bRect.top - cRect.top + cur - 16)));
+      }
+      const restTop = parseFloat(bar.dataset.restTop || '0');
+      if (cur > restTop + 14) {
+        passed.push({ bar, restTop });
+      } else {
+        bar.classList.remove('is-floating', 'is-hidden-scroll');
+      }
+    }
+
+    if (passed.length > 0) {
+      const active = passed[passed.length - 1];
+      for (let i = 0; i < passed.length - 1; i++) {
+        passed[i].bar.classList.add('is-floating', 'is-hidden-scroll');
+      }
+      active.bar.classList.add('is-floating');
+      if (scrollingUp) {
+        active.bar.classList.remove('is-hidden-scroll');
+      } else if (scrollingDown && cur > active.restTop + 65) {
+        active.bar.classList.add('is-hidden-scroll');
+      }
+    }
+  }, { passive: true });
+}
+
 // ==========================================
 // Initialization on DOM Load
 // ==========================================
@@ -883,10 +1097,12 @@ document.addEventListener('DOMContentLoaded', () => {
   applyOwnerProfileToUI();
   setupNavigation();
   initCharts();
+  applyAllSectionViewModes();
   renderAllViews();
   startClock();
   setupSimulation();
   setupEventListeners();
+  initSmartStickyScroll();
   initSupabaseClient();
 
   const initialHash = window.location.hash.replace('#', '');
@@ -956,7 +1172,17 @@ function setupNavigation() {
 function switchTab(tabId) {
   state.activeTab = tabId;
 
-  // Sidebar navigation styling: clean slate + solid blue active
+  // Top navigation pill styling
+  document.querySelectorAll('.nav-pill').forEach(pill => {
+    const isCurrent = pill.getAttribute('data-tab') === tabId;
+    if (isCurrent) {
+      pill.classList.add('active');
+    } else {
+      pill.classList.remove('active');
+    }
+  });
+
+  // Sidebar navigation styling
   document.querySelectorAll('.nav-item').forEach(item => {
     const isCurrent = item.getAttribute('data-tab') === tabId;
     if (isCurrent) {
@@ -969,7 +1195,7 @@ function switchTab(tabId) {
   // Mobile bottom dock buttons
   document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
     const isCurrent = btn.getAttribute('data-tab') === tabId;
-    btn.className = `mobile-nav-btn flex flex-col items-center justify-center p-1.5 rounded-lg transition-colors ${isCurrent ? 'text-blue-400 font-medium' : 'text-slate-400'}`;
+    btn.className = `mobile-nav-btn flex flex-col items-center justify-center p-1.5 rounded-lg transition-colors ${isCurrent ? 'text-purple-400 font-bold' : 'text-slate-400'}`;
   });
 
   // Show selected pane
@@ -1007,6 +1233,18 @@ function switchTab(tabId) {
     }, 80);
     if (tabId === 'analytics') renderItemAnalyticsTable();
   }
+  if (tabId === 'inventory') {
+    renderInventoryCards();
+    renderInventoryTable();
+  } else if (tabId === 'buying') {
+    renderPurchasesTable();
+  } else if (tabId === 'sales') {
+    renderSalesTable();
+  } else if (tabId === 'terminals') {
+    renderTerminalCards();
+  }
+  applySectionViewVisibility(tabId);
+  if (typeof resetSmartStickyBars === 'function') resetSmartStickyBars(true);
 
   lucide.createIcons();
 }
@@ -1166,19 +1404,18 @@ function openOwnerProfileModal() {
   document.getElementById('profOwnerLocation').value = o.location;
   document.getElementById('profOwnerPin').value = o.pin || '';
 
-  const modal = document.getElementById('ownerProfileModal');
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal('ownerProfileModal');
 }
 
 function closeOwnerProfileModal() {
-  const modal = document.getElementById('ownerProfileModal');
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('ownerProfileModal');
 }
 
 // Charts Initialization
 function initCharts() {
+  if (typeof Chart !== 'undefined') {
+    Chart.defaults.font.family = "'Raleway', sans-serif";
+  }
   const hourlyCtx = document.getElementById('hourlySalesChart')?.getContext('2d');
   if (hourlyCtx) {
     hourlyChartInstance = new Chart(hourlyCtx, {
@@ -1286,6 +1523,7 @@ function renderAllViews() {
   renderKPICards();
   renderLiveFeed();
   renderTerminalCards();
+  renderInventoryCards();
   renderInventoryTable();
   renderPurchasesTable();
   renderSalesTable();
@@ -1294,13 +1532,34 @@ function renderAllViews() {
 }
 
 function updateBadges() {
-  const lowItems = state.products.filter(p => p.stock <= p.minStock);
+  const lowItems = state.products.filter(p => {
+    const stock = Number(p.stock != null ? p.stock : 0);
+    const minStock = (p.minStock != null && !isNaN(Number(p.minStock))) ? Number(p.minStock) : 10;
+    return stock <= minStock;
+  });
+  const oosItems = state.products.filter(p => Number(p.stock != null ? p.stock : 0) <= 0);
   const lowCount = lowItems.length;
+
   const badgeLow = document.getElementById('badgeLowStock');
   if (badgeLow) {
     badgeLow.textContent = `${lowCount} Low`;
     badgeLow.style.display = lowCount > 0 ? 'inline-block' : 'none';
   }
+
+  const sidebarCountAll = document.getElementById('sidebarCountAll');
+  if (sidebarCountAll) sidebarCountAll.textContent = `${state.products.length}`;
+
+  const sidebarCountLow = document.getElementById('sidebarCountLowStock');
+  if (sidebarCountLow) sidebarCountLow.textContent = `+${lowCount}`;
+
+  const sidebarCountOos = document.getElementById('sidebarCountOos');
+  if (sidebarCountOos) sidebarCountOos.textContent = `${oosItems.length}`;
+
+  const sidebarCountOk = document.getElementById('sidebarCountOk');
+  if (sidebarCountOk) sidebarCountOk.textContent = `${Math.max(0, state.products.length - lowCount)}`;
+
+  const catalogCount = document.getElementById('inventoryCatalogCount');
+  if (catalogCount) catalogCount.textContent = `${state.products.length} Products`;
 
   // Update or hide Dashboard Low Stock Alert Banner dynamically
   const alertBox = document.getElementById('urgentAlertBox');
@@ -1308,8 +1567,8 @@ function updateBadges() {
     if (lowCount > 0) {
       alertBox.classList.remove('hidden');
       const sampleNames = lowItems.slice(0, 2).map(p => `${p.name} (${p.stock} left)`).join(' and ');
-      const titleEl = alertBox.querySelector('p.font-semibold');
-      const descEl = alertBox.querySelector('p.text-slate-300');
+      const titleEl = alertBox.querySelector('p.font-bold, p.font-semibold');
+      const descEl = alertBox.querySelector('p.text-slate-600, p.text-slate-300');
       if (titleEl) titleEl.textContent = `${lowCount} ${lowCount === 1 ? 'Product Requires' : 'Products Require'} Restocking`;
       if (descEl) descEl.textContent = `${sampleNames} ${lowItems.length > 2 ? `and ${lowItems.length - 2} more items` : ''} below reorder threshold.`;
     } else {
@@ -1321,6 +1580,17 @@ function updateBadges() {
   if (badgeBuying) {
     badgeBuying.textContent = `${state.purchases.length}`;
   }
+}
+
+function openRestockLowStock() {
+  switchTab('inventory');
+  state.lowStockFilterActive = true;
+  const btn = document.getElementById('filterLowStockBtn');
+  if (btn) {
+    btn.className = 'filter-pill-yellow text-xs flex-shrink-0';
+  }
+  renderInventoryCards();
+  renderInventoryTable();
 }
 
 // Render KPI Cards (Dynamically computed from real synced sales)
@@ -1434,6 +1704,17 @@ function renderTerminalCards() {
     }
   }
 
+  const kpiTermStatus = document.getElementById('kpiTerminalsStatus');
+  if (kpiTermStatus) {
+    if (onlineCount > 0) {
+      kpiTermStatus.className = "text-xl font-bold text-emerald-400 tracking-tight";
+      kpiTermStatus.textContent = `${onlineCount} ${onlineCount === 1 ? 'Terminal' : 'Terminals'} Online`;
+    } else {
+      kpiTermStatus.className = "text-xl font-bold text-rose-400 tracking-tight";
+      kpiTermStatus.textContent = "All Offline";
+    }
+  }
+
   if (overviewContainer) {
     overviewContainer.innerHTML = state.terminals.map(t => {
       const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
@@ -1461,15 +1742,50 @@ function renderTerminalCards() {
     }).join('');
   }
 
-  if (detailedGrid) {
-    detailedGrid.innerHTML = state.terminals.map(t => {
-      const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
-      const dotColor = isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500';
-      const statusBadge = isOnline
-        ? `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>ONLINE</span>`
-        : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>OFFLINE</span>`;
+  const termSearch = (document.getElementById('terminalSearch')?.value || '').trim().toLowerCase();
+  const termStatus = document.getElementById('terminalStatusFilter')?.value || 'ALL';
+  const termSort = document.getElementById('terminalSortSelect')?.value || 'NAME';
 
-      return `
+  let filteredTerminals = (state.terminals || []).filter(t => {
+    const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
+    if (termStatus === 'ONLINE' && !isOnline) return false;
+    if (termStatus === 'OFFLINE' && isOnline) return false;
+    if (termSearch) {
+      const match = (t.name || '').toLowerCase().includes(termSearch) ||
+        (t.cashier || '').toLowerCase().includes(termSearch) ||
+        (t.location || '').toLowerCase().includes(termSearch) ||
+        (t.id || '').toLowerCase().includes(termSearch);
+      if (!match) return false;
+    }
+    return true;
+  });
+
+  if (termSort === 'GROSS_DESC') {
+    filteredTerminals.sort((a, b) => (b.grossTotal || 0) - (a.grossTotal || 0));
+  } else if (termSort === 'SALES_DESC') {
+    filteredTerminals.sort((a, b) => (b.ordersCount || 0) - (a.ordersCount || 0));
+  } else if (termSort === 'CASH_DESC') {
+    filteredTerminals.sort((a, b) => (b.cashInDrawer || 0) - (a.cashInDrawer || 0));
+  } else {
+    filteredTerminals.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }
+
+  if (detailedGrid) {
+    if (filteredTerminals.length === 0) {
+      detailedGrid.innerHTML = `
+        <div class="col-span-full py-10 text-center text-slate-400 card-modern p-6">
+          <i data-lucide="monitor-off" class="w-8 h-8 text-slate-600 mx-auto mb-2"></i>
+          <p class="text-xs font-semibold text-slate-300">No terminals match your search or status filter.</p>
+        </div>`;
+    } else {
+      detailedGrid.innerHTML = filteredTerminals.map(t => {
+        const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
+        const dotColor = isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500';
+        const statusBadge = isOnline
+          ? `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>ONLINE</span>`
+          : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>OFFLINE</span>`;
+
+        return `
       <div class="p-5 rounded-xl bg-slate-900 border ${isOnline ? 'border-slate-800' : 'border-rose-900/40'} shadow-sm relative overflow-hidden">
         <div class="flex items-center justify-between mb-3">
           <div class="flex items-center gap-2.5">
@@ -1509,18 +1825,22 @@ function renderTerminalCards() {
         </div>
       </div>
     `;
-    }).join('');
+      }).join('');
+    }
   }
 
   if (tableBody) {
-    tableBody.innerHTML = state.terminals.map(t => {
-      const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
-      const dotColor = isOnline ? 'bg-emerald-500' : 'bg-rose-500';
-      const statusBadge = isOnline
-        ? `<span class="badge-success">ONLINE</span>`
-        : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">OFFLINE</span>`;
+    if (filteredTerminals.length === 0) {
+      tableBody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-xs text-slate-400">No terminals match your search or filter.</td></tr>`;
+    } else {
+      tableBody.innerHTML = filteredTerminals.map(t => {
+        const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
+        const dotColor = isOnline ? 'bg-emerald-500' : 'bg-rose-500';
+        const statusBadge = isOnline
+          ? `<span class="badge-success">ONLINE</span>`
+          : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">OFFLINE</span>`;
 
-      return `
+        return `
       <tr>
         <td class="font-semibold text-white">
           <div class="flex items-center gap-2">
@@ -1538,7 +1858,51 @@ function renderTerminalCards() {
         </td>
       </tr>
     `;
-    }).join('');
+      }).join('');
+    }
+  }
+
+  const reconCardGrid = document.getElementById('terminalReconCardGrid');
+  if (reconCardGrid) {
+    if (filteredTerminals.length === 0) {
+      reconCardGrid.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400">No terminals match your search or filter.</div>`;
+    } else {
+      reconCardGrid.innerHTML = filteredTerminals.map(t => {
+        const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
+        const statusBadge = isOnline
+          ? `<span class="badge-pill-success">ONLINE</span>`
+          : `<span class="badge-pill-danger">OFFLINE</span>`;
+
+        return `
+      <div class="card-modern p-4 space-y-3 border ${isOnline ? 'border-slate-800' : 'border-rose-900/40'}">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h5 class="text-xs font-bold text-white">${t.name}</h5>
+            <p class="text-[11px] text-slate-400">Cashier: ${t.cashier}</p>
+          </div>
+          ${statusBadge}
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-xs font-mono">
+          <div>
+            <span class="text-[10px] text-slate-400 block font-sans">Sales Count</span>
+            <span class="font-bold text-white">${t.ordersCount}</span>
+          </div>
+          <div class="text-right">
+            <span class="text-[10px] text-slate-400 block font-sans">Drawer Cash</span>
+            <span class="font-bold text-emerald-400">${formatCurrency(t.cashInDrawer)}</span>
+          </div>
+          <div>
+            <span class="text-[10px] text-slate-400 block font-sans">Card / QR</span>
+            <span class="font-bold text-blue-400">${formatCurrency(t.cardTotal)}</span>
+          </div>
+          <div class="text-right">
+            <span class="text-[10px] text-slate-400 block font-sans">Gross Total</span>
+            <span class="font-bold text-white">${formatCurrency(t.grossTotal)}</span>
+          </div>
+        </div>
+      </div>`;
+      }).join('');
+    }
   }
 
   lucide.createIcons();
@@ -1551,24 +1915,37 @@ function renderInventoryTable() {
   const tbody = document.getElementById('inventoryTableBody');
   if (!tbody) return;
 
-  const searchQuery = document.getElementById('inventorySearch')?.value.toLowerCase() || '';
+  const searchQuery = (document.getElementById('inventorySearch')?.value || '').trim().toLowerCase();
   const selectedCat = document.getElementById('categoryFilter')?.value || 'ALL';
 
   const filtered = state.products.filter(p => {
-    const matchesSearch = p.name.toLowerCase().includes(searchQuery) || p.sku.toLowerCase().includes(searchQuery);
+    const matchesSearch = !searchQuery || 
+      (p.name || '').toLowerCase().includes(searchQuery) || 
+      (p.sku || '').toLowerCase().includes(searchQuery);
     const matchesCat = selectedCat === 'ALL' || p.category === selectedCat;
-    const matchesLow = !state.lowStockFilterActive || (p.stock <= p.minStock);
+
+    const stock = Number(p.stock != null ? p.stock : 0);
+    const minStock = (p.minStock != null && !isNaN(Number(p.minStock))) ? Number(p.minStock) : 10;
+    const matchesLow = !state.lowStockFilterActive || (stock <= minStock);
     return matchesSearch && matchesCat && matchesLow;
   });
+
+  // When Low Stock is active, automatically sort by lowest stock first (0-stock critical items at top)
+  if (state.lowStockFilterActive) {
+    filtered.sort((a, b) => (Number(a.stock || 0) - Number(b.stock || 0)));
+  }
+
+  // Also sync the card view with the same filtered items
+  renderInventoryCards(filtered);
 
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="9" class="text-center py-12 text-slate-500">
+        <td colspan="9" class="text-center py-12 text-slate-400">
           <div class="flex flex-col items-center justify-center gap-2">
             <i data-lucide="package-open" class="w-8 h-8 text-slate-600"></i>
-            <span class="text-sm font-medium text-slate-400">No inventory products found</span>
-            <span class="text-xs text-slate-600">${state.lowStockFilterActive ? 'No products currently below their minimum stock threshold.' : 'Connect to Supabase cloud or click "Add New Product" to populate your catalog.'}</span>
+            <span class="text-sm font-semibold text-slate-300">No inventory products found</span>
+            <span class="text-xs text-slate-500">${state.lowStockFilterActive ? 'All current items are sufficiently stocked above their minimum reorder limits.' : 'Connect to Supabase cloud or click "Add Product" to populate your catalog.'}</span>
           </div>
         </td>
       </tr>
@@ -1579,33 +1956,34 @@ function renderInventoryTable() {
 
   tbody.innerHTML = filtered.map(p => {
     const unitProfit = p.sellPrice - p.costPrice;
-    const marginPct = ((unitProfit / p.sellPrice) * 100).toFixed(1);
-    const isLowStock = p.stock <= p.minStock;
+    const marginPct = p.sellPrice > 0 ? ((unitProfit / p.sellPrice) * 100).toFixed(1) : 0;
+    const isLowStock = Number(p.stock || 0) <= Number(p.minStock || 10);
+    const isOutOfStock = Number(p.stock || 0) <= 0;
 
     return `
       <tr>
-        <td class="font-mono text-xs text-blue-400 font-medium w-36">
+        <td class="font-mono text-xs text-purple-400 font-bold w-36">
           <div class="flex items-center gap-2">
             <span>${p.sku}</span>
-            <button onclick="copyToClipboard('${p.sku}')" class="text-slate-500 hover:text-slate-300" title="Copy Barcode">
+            <button onclick="copyToClipboard('${p.sku}')" class="text-slate-500 hover:text-slate-200" title="Copy Barcode">
               <i data-lucide="copy" class="w-3 h-3"></i>
             </button>
           </div>
         </td>
-        <td class="font-medium text-white min-w-[240px]">${p.name}</td>
-        <td class="text-slate-400 w-32">
-          <span class="badge-neutral">${p.category}</span>
+        <td class="font-bold text-white min-w-[240px]">${p.name}</td>
+        <td class="text-slate-300 w-32">
+          <span class="badge-pill-neutral font-medium">${p.category}</span>
         </td>
         <td class="font-mono text-center w-28">
-          <span class="${isLowStock ? 'badge-warning' : 'badge-neutral'}">
+          <span class="${isOutOfStock ? 'badge-pill-danger' : isLowStock ? 'badge-pill-warning' : 'badge-pill-success'}">
             ${p.stock} ${p.unit}
           </span>
         </td>
         <td class="text-right font-mono text-slate-300 w-28">${formatCurrency(p.costPrice)}</td>
-        <td class="text-right font-mono text-white font-medium w-28">${formatCurrency(p.sellPrice)}</td>
-        <td class="text-right font-mono text-emerald-400 font-medium w-28">+${formatCurrency(unitProfit)}</td>
+        <td class="text-right font-mono text-white font-bold w-28">${formatCurrency(p.sellPrice)}</td>
+        <td class="text-right font-mono text-emerald-400 font-bold w-28">+${formatCurrency(unitProfit)}</td>
         <td class="text-right w-24">
-          <span class="badge-success">${marginPct}%</span>
+          <span class="badge-pill-success">${marginPct}%</span>
         </td>
         <td class="text-center w-24">
           <button onclick="openProductEditModal('${p.sku}')" class="btn-secondary text-xs py-1 px-2.5">
@@ -1618,6 +1996,199 @@ function renderInventoryTable() {
   }).join('');
 
   lucide.createIcons();
+}
+
+// Render Modern Bento Cards Grid
+function renderInventoryCards(prefilteredList) {
+  const container = document.getElementById('inventoryCardGrid');
+  if (!container) return;
+
+  let items = prefilteredList;
+  if (!items) {
+    const searchQuery = (document.getElementById('inventorySearch')?.value || '').trim().toLowerCase();
+    const selectedCat = document.getElementById('categoryFilter')?.value || 'ALL';
+
+    items = state.products.filter(p => {
+      const matchesSearch = !searchQuery || 
+        (p.name || '').toLowerCase().includes(searchQuery) || 
+        (p.sku || '').toLowerCase().includes(searchQuery);
+      const matchesCat = selectedCat === 'ALL' || p.category === selectedCat;
+
+      const stock = Number(p.stock != null ? p.stock : 0);
+      const minStock = (p.minStock != null && !isNaN(Number(p.minStock))) ? Number(p.minStock) : 10;
+      const matchesLow = !state.lowStockFilterActive || (stock <= minStock);
+      return matchesSearch && matchesCat && matchesLow;
+    });
+
+    if (state.lowStockFilterActive) {
+      items.sort((a, b) => (Number(a.stock || 0) - Number(b.stock || 0)));
+    }
+  }
+
+  // Update header catalog count badge
+  const catalogCount = document.getElementById('inventoryCatalogCount');
+  if (catalogCount) catalogCount.textContent = `${items.length} Products`;
+
+  if (items.length === 0) {
+    container.innerHTML = `
+      <div class="col-span-full py-16 text-center text-slate-400 card-modern p-8">
+        <i data-lucide="package-open" class="w-12 h-12 text-slate-600 mx-auto mb-3"></i>
+        <h4 class="text-sm font-bold text-slate-200">No products match your filter</h4>
+        <p class="text-xs text-slate-400 mt-1">${state.lowStockFilterActive ? 'All items have sufficient stock on hand!' : 'Click "+ Add Product" to create your first catalog item.'}</p>
+      </div>
+    `;
+    lucide.createIcons();
+    return;
+  }
+
+  container.innerHTML = items.map(p => {
+    const unitProfit = p.sellPrice - p.costPrice;
+    const marginPct = p.sellPrice > 0 ? ((unitProfit / p.sellPrice) * 100).toFixed(1) : 0;
+    const isLowStock = Number(p.stock || 0) <= Number(p.minStock || 10);
+    const isOutOfStock = Number(p.stock || 0) <= 0;
+
+    return `
+      <div class="card-modern p-5 flex flex-col justify-between space-y-4 hover:border-slate-700 transition">
+        <!-- Top: Category Tag & SKU Barcode -->
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="badge-pill-neutral font-semibold">${p.category || 'Grocery'}</span>
+            <span class="text-[11px] font-mono font-medium text-slate-300 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded-md flex items-center gap-1">
+              <span>${p.sku}</span>
+              <button onclick="copyToClipboard('${p.sku}')" class="hover:text-purple-400" title="Copy Barcode"><i data-lucide="copy" class="w-3 h-3"></i></button>
+            </span>
+          </div>
+          <button onclick="openProductEditModal('${p.sku}')" class="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition" title="Edit Product">
+            <i data-lucide="more-horizontal" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- Middle: Product Name & Pricing -->
+        <div class="space-y-2">
+          <h4 class="text-sm font-bold text-white leading-snug line-clamp-2" title="${p.name}">${p.name}</h4>
+          
+          <div class="flex items-baseline justify-between pt-2 border-t border-slate-800/80">
+            <div>
+              <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Retail Selling</span>
+              <span class="text-lg font-black text-white font-mono">${formatCurrency(p.sellPrice)}</span>
+            </div>
+            <div class="text-right">
+              <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Cost Price</span>
+              <span class="text-xs font-semibold text-slate-400 font-mono">${formatCurrency(p.costPrice)}</span>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between text-xs pt-1">
+            <span class="text-[11px] text-slate-400 font-medium">Profit Margin:</span>
+            <span class="badge-pill-success font-bold">+${formatCurrency(unitProfit)} (${marginPct}%)</span>
+          </div>
+        </div>
+
+        <!-- Bottom: Stock Status & Action -->
+        <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between">
+          <div>
+            ${isOutOfStock ? `
+              <span class="badge-pill-danger flex items-center gap-1 font-bold">
+                <i data-lucide="alert-octagon" class="w-3 h-3"></i> Out of Stock
+              </span>
+            ` : isLowStock ? `
+              <span class="badge-pill-warning flex items-center gap-1 font-bold">
+                <i data-lucide="alert-triangle" class="w-3 h-3"></i> ${p.stock} ${p.unit} (Low)
+              </span>
+            ` : `
+              <span class="badge-pill-success flex items-center gap-1">
+                <i data-lucide="check-circle-2" class="w-3 h-3"></i> ${p.stock} ${p.unit} in stock
+              </span>
+            `}
+          </div>
+
+          <button onclick="openProductEditModal('${p.sku}')" class="btn-secondary text-xs py-1.5 px-3">
+            <i data-lucide="edit-3" class="w-3 h-3"></i>
+            <span>Edit</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  lucide.createIcons();
+}
+
+// Switch between Bento Cards and Table View
+function switchInventoryView(mode) {
+  switchSectionView('inventory', mode);
+}
+
+// Sidebar Accordion and Filter Helpers
+function toggleAccordion(id) {
+  const el = document.getElementById(id);
+  const caret = document.getElementById(`caret-${id}`);
+  if (!el) return;
+  const isHidden = el.classList.toggle('hidden');
+  if (caret) {
+    caret.style.transform = isHidden ? 'rotate(-90deg)' : 'rotate(0deg)';
+  }
+}
+
+function toggleLowStockFilterPill() {
+  switchTab('inventory');
+  state.lowStockFilterActive = !state.lowStockFilterActive;
+  const lowBtn = document.getElementById('filterLowStockBtn');
+  if (lowBtn) {
+    if (state.lowStockFilterActive) {
+      lowBtn.className = 'filter-pill-yellow text-xs flex-shrink-0';
+    } else {
+      lowBtn.className = 'btn-secondary text-xs flex-shrink-0';
+    }
+  }
+  const badge = document.getElementById('badgeLowStock');
+  if (badge) {
+    if (state.lowStockFilterActive) {
+      badge.classList.add('ring-2', 'ring-amber-400');
+    } else {
+      badge.classList.remove('ring-2', 'ring-amber-400');
+    }
+  }
+  renderInventoryCards();
+  renderInventoryTable();
+}
+
+function setStockStatusFilter(status) {
+  switchTab('inventory');
+  if (status === 'ALL') {
+    state.lowStockFilterActive = false;
+    const search = document.getElementById('inventorySearch');
+    if (search) search.value = '';
+    const cat = document.getElementById('categoryFilter');
+    if (cat) cat.value = 'ALL';
+  } else if (status === 'OOS') {
+    state.lowStockFilterActive = true;
+  } else if (status === 'OK') {
+    state.lowStockFilterActive = false;
+  }
+  renderInventoryCards();
+  renderInventoryTable();
+}
+
+function handleCategoryFilterClick(category) {
+  switchTab('inventory');
+  const cat = document.getElementById('categoryFilter');
+  if (cat) cat.value = category;
+  renderInventoryCards();
+  renderInventoryTable();
+}
+
+function handleSidebarSearch(val) {
+  const invSearch = document.getElementById('inventorySearch');
+  if (invSearch) invSearch.value = val;
+  renderInventoryCards();
+  renderInventoryTable();
+}
+
+function triggerImmediatePosSync() {
+  if (typeof requestImmediatePosSync === 'function') {
+    requestImmediatePosSync();
+  }
 }
 
 function copyToClipboard(text) {
@@ -1664,14 +2235,11 @@ function openProductEditModal(sku) {
   }
 
   lucide.createIcons();
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal('productEditModal');
 }
 
 function closeProductEditModal() {
-  const modal = document.getElementById('productEditModal');
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('productEditModal');
 }
 
 function calculateLiveMargin() {
@@ -1731,24 +2299,63 @@ function renderPurchasesTable() {
     photosElem.textContent = `${withPhotos} Attached Bills`;
   }
 
-  if (!state.purchases || state.purchases.length === 0) {
+  const cardGrid = document.getElementById('buyingCardGrid');
+  const searchQ = (document.getElementById('buyingSearch')?.value || '').trim().toLowerCase();
+  const proofFilter = document.getElementById('buyingProofFilter')?.value || 'ALL';
+  const sortMode = document.getElementById('buyingSortSelect')?.value || 'NEWEST';
+
+  let list = (state.purchases || []).map((p, idx) => ({ p, origIdx: idx }));
+  if (searchQ) {
+    list = list.filter(({ p }) =>
+      (p.invoiceNum || '').toLowerCase().includes(searchQ) ||
+      (p.supplier || '').toLowerCase().includes(searchQ) ||
+      (p.itemName || '').toLowerCase().includes(searchQ) ||
+      (p.date || '').toLowerCase().includes(searchQ)
+    );
+  }
+  if (proofFilter === 'WITH_PHOTO') {
+    list = list.filter(({ p }) => Boolean(p.photoData));
+  } else if (proofFilter === 'NO_PHOTO') {
+    list = list.filter(({ p }) => !p.photoData);
+  }
+  if (sortMode === 'COST_DESC') {
+    list.sort((a, b) => (b.p.totalCost || 0) - (a.p.totalCost || 0));
+  } else if (sortMode === 'COST_ASC') {
+    list.sort((a, b) => (a.p.totalCost || 0) - (b.p.totalCost || 0));
+  } else if (sortMode === 'QTY_DESC') {
+    list.sort((a, b) => (b.p.quantity || 0) - (a.p.quantity || 0));
+  }
+
+  if (list.length === 0) {
+    const emptyMsg = (!state.purchases || state.purchases.length === 0)
+      ? 'No inward buying records found'
+      : 'No purchase records match your search or filter criteria';
     tbody.innerHTML = `
       <tr>
         <td colspan="7" class="text-center py-12 text-slate-500">
           <div class="flex flex-col items-center justify-center gap-2">
             <i data-lucide="receipt" class="w-8 h-8 text-slate-600"></i>
-            <span class="text-sm font-medium text-slate-400">No inward buying records found</span>
-            <span class="text-xs text-slate-600">Click "Record Inward Stock / Bill" to log supplier goods receipts and attach bill photos.</span>
+            <span class="text-sm font-medium text-slate-400">${emptyMsg}</span>
+            <span class="text-xs text-slate-600">Try clearing filters or click "Record Inward Stock / Bill" to add a receipt.</span>
           </div>
         </td>
       </tr>
     `;
+    if (cardGrid) {
+      cardGrid.innerHTML = `
+        <div class="col-span-full py-14 text-center text-slate-400 card-modern p-8">
+          <i data-lucide="receipt" class="w-10 h-10 text-slate-600 mx-auto mb-2"></i>
+          <h4 class="text-sm font-bold text-slate-200">${emptyMsg}</h4>
+          <p class="text-xs text-slate-400 mt-1">Try clearing filters or click "Record Inward Stock / Bill" to add a receipt.</p>
+        </div>
+      `;
+    }
     lucide.createIcons();
     return;
   }
 
-  tbody.innerHTML = state.purchases.map((p, idx) => `
-    <tr onclick="openPurchaseVoucherModal('${p.id || idx}')" class="cursor-pointer hover:bg-slate-800/40 transition">
+  tbody.innerHTML = list.map(({ p, origIdx }) => `
+    <tr onclick="openPurchaseVoucherModal('${p.id || origIdx}')" class="cursor-pointer hover:bg-slate-800/40 transition">
       <td class="text-xs text-slate-400 font-mono">${p.date}</td>
       <td class="font-mono text-xs font-semibold text-blue-400">${p.invoiceNum}</td>
       <td class="font-medium text-white">${p.supplier}</td>
@@ -1759,7 +2366,7 @@ function renderPurchasesTable() {
       <td class="text-right font-mono font-medium text-emerald-400">${formatCurrency(p.totalCost)}</td>
       <td class="text-center" onclick="event.stopPropagation()">
         ${p.photoData ? `
-          <button onclick="openBillPhotoModal(${idx})" class="btn-secondary text-xs py-1 px-2.5">
+          <button onclick="openBillPhotoModal(${origIdx})" class="btn-secondary text-xs py-1 px-2.5">
             <i data-lucide="image" class="w-3.5 h-3.5 text-blue-400"></i>
             <span>View Bill</span>
           </button>
@@ -1774,6 +2381,41 @@ function renderPurchasesTable() {
       </td>
     </tr>
   `).join('');
+
+  if (cardGrid) {
+    cardGrid.innerHTML = list.map(({ p, origIdx }) => `
+      <div onclick="openPurchaseVoucherModal('${p.id || origIdx}')" class="card-modern p-5 flex flex-col justify-between space-y-3 cursor-pointer hover:border-slate-700 transition">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="font-mono text-xs font-bold text-blue-400">${p.invoiceNum}</span>
+            <p class="text-[11px] text-slate-400 font-mono mt-0.5">${p.date}</p>
+          </div>
+          <span class="badge-pill-success font-mono font-bold">${formatCurrency(p.totalCost)}</span>
+        </div>
+
+        <div class="space-y-1 pt-2 border-t border-slate-800/80">
+          <h4 class="text-sm font-bold text-white leading-snug">${p.itemName}</h4>
+          <p class="text-xs text-slate-400">Supplier: <strong class="text-slate-200">${p.supplier}</strong></p>
+          <p class="text-xs text-slate-400 font-mono">+${p.quantity} units @ ${formatCurrency(p.unitCost)}</p>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2" onclick="event.stopPropagation()">
+          ${p.photoData ? `
+            <button onclick="openBillPhotoModal(${origIdx})" class="btn-secondary text-xs py-1 px-3">
+              <i data-lucide="image" class="w-3.5 h-3.5 text-blue-400"></i>
+              <span>View Bill</span>
+            </button>
+          ` : `<span class="badge-pill-neutral">No Photo</span>`}
+          <div class="flex items-center gap-1.5">
+            <button onclick="openPurchaseVoucherModal('${p.id || origIdx}')" class="btn-secondary text-xs py-1 px-3">Voucher</button>
+            <button onclick="deletePurchaseLog('${p.id}')" class="p-1.5 text-slate-400 hover:text-red-400 transition" title="Delete purchase record">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
 
   lucide.createIcons();
 }
@@ -1827,15 +2469,11 @@ function openPurchaseVoucherModal(idOrIndex) {
   }
 
   lucide.createIcons();
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal(modal);
 }
 
 function closePurchaseVoucherModal() {
-  const modal = document.getElementById('purchaseVoucherModal');
-  if (!modal) return;
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('purchaseVoucherModal');
 }
 
 function openPurchaseModal() {
@@ -1858,14 +2496,11 @@ function openPurchaseModal() {
   document.getElementById('purchQuantity').value = 25;
   removePurchPhoto();
 
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal(modal);
 }
 
 function closePurchaseModal() {
-  const modal = document.getElementById('purchaseLogModal');
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('purchaseLogModal');
 }
 
 function calculatePurchaseTotal() {
@@ -1914,14 +2549,11 @@ function openBillPhotoModal(idx) {
   downloadBtn.href = p.photoData;
   downloadBtn.download = `${p.invoiceNum}-bill.jpg`;
 
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal('billPhotoModal');
 }
 
 function closeBillPhotoModal() {
-  const modal = document.getElementById('billPhotoModal');
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('billPhotoModal');
 }
 
 function deletePurchaseLog(id) {
@@ -1961,16 +2593,13 @@ function openBarcodeScanner(targetMode) {
     }
   }
 
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal('barcodeScannerModal');
 
   startHtml5QrCodeScanner();
 }
 
 function closeBarcodeScanner() {
-  const modal = document.getElementById('barcodeScannerModal');
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('barcodeScannerModal');
 
   if (html5QrCode) {
     try {
@@ -2112,6 +2741,8 @@ function renderSalesTable() {
     return matchesSearch && matchesTerm && matchesPay;
   });
 
+  const cardGrid = document.getElementById('salesCardGrid');
+
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
@@ -2124,6 +2755,15 @@ function renderSalesTable() {
         </td>
       </tr>
     `;
+    if (cardGrid) {
+      cardGrid.innerHTML = `
+        <div class="col-span-full py-14 text-center text-slate-400 card-modern p-8">
+          <i data-lucide="receipt" class="w-10 h-10 text-slate-600 mx-auto mb-2"></i>
+          <h4 class="text-sm font-bold text-slate-200">No sales transactions found</h4>
+          <p class="text-xs text-slate-400 mt-1">Transactions processed on Windows POS terminals will automatically appear here in real-time.</p>
+        </div>
+      `;
+    }
     lucide.createIcons();
     return;
   }
@@ -2153,6 +2793,37 @@ function renderSalesTable() {
     </tr>
   `).join('');
 
+  if (cardGrid) {
+    cardGrid.innerHTML = filtered.map(s => `
+      <div onclick="openReceiptModal('${s.invoiceNum}')" class="card-modern p-5 flex flex-col justify-between space-y-3 cursor-pointer hover:border-slate-700 transition">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="font-mono text-xs font-bold text-blue-400">${s.invoiceNum}</span>
+            <p class="text-[11px] text-slate-400 font-mono mt-0.5">${s.date || ''} ${s.time}</p>
+          </div>
+          <span class="${s.paymentMethod === 'Cash' ? 'badge-pill-success' : 'badge-pill-neutral'}">${s.paymentMethod}</span>
+        </div>
+
+        <div class="space-y-1 pt-2 border-t border-slate-800/80">
+          <h4 class="text-sm font-bold text-white leading-snug">${s.customer}</h4>
+          <p class="text-xs text-slate-400">${s.terminal} • Cashier: <span class="text-slate-200">${s.cashier}</span></p>
+          <p class="text-xs text-slate-400">${s.items.length} item${s.items.length === 1 ? '' : 's'} sold</p>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between">
+          <div>
+            <span class="text-[10px] text-slate-400 uppercase block">Total Bill</span>
+            <span class="text-base font-black text-white font-mono">${formatCurrency(s.total)}</span>
+          </div>
+          <div class="text-right flex items-center gap-2">
+            <span class="badge-pill-success font-mono font-bold">+${formatCurrency(s.profit)}</span>
+            <span class="btn-secondary text-xs py-1 px-2.5">Receipt</span>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
   lucide.createIcons();
 }
 
@@ -2160,39 +2831,41 @@ function openReceiptModal(invNum) {
   const sale = state.sales.find(s => s.invoiceNum === invNum);
   if (!sale) return;
 
+  const custEl = document.getElementById('modalCustomer');
+  if (custEl) custEl.textContent = sale.customer || 'Walk-in Customer';
   document.getElementById('modalInvNum').textContent = sale.invoiceNum;
-  document.getElementById('modalCashier').textContent = sale.cashier;
-  document.getElementById('modalDate').textContent = new Date().toISOString().split('T')[0] + ' ' + sale.time;
-  document.getElementById('modalLane').textContent = sale.terminal.replace('Terminal ', '');
-  document.getElementById('modalSubtotal').textContent = formatCurrency(sale.subtotal);
-  document.getElementById('modalDiscount').textContent = formatCurrency(sale.discount);
-  document.getElementById('modalTotal').textContent = formatCurrency(sale.total);
-  document.getElementById('modalPayment').textContent = sale.paymentMethod;
-  document.getElementById('modalTendered').textContent = formatCurrency(sale.tendered);
-  document.getElementById('modalChange').textContent = formatCurrency(sale.change);
+  document.getElementById('modalCashier').textContent = sale.cashier || 'POS Cashier';
+  const saleDate = sale.date || new Date().toISOString().split('T')[0];
+  document.getElementById('modalDate').textContent = `${saleDate} ${sale.time || ''} • Sales Receipt Voucher`.trim();
+  document.getElementById('modalLane').textContent = (sale.terminal || 'POS-01').replace('Terminal ', '');
+  document.getElementById('modalSubtotal').textContent = formatCurrency(sale.subtotal || sale.total || 0);
+  document.getElementById('modalDiscount').textContent = formatCurrency(sale.discount || 0);
+  document.getElementById('modalTotal').textContent = formatCurrency(sale.total || 0);
+  document.getElementById('modalPayment').textContent = sale.paymentMethod || 'Cash';
+  document.getElementById('modalTendered').textContent = formatCurrency(sale.tendered || sale.total || 0);
+  document.getElementById('modalChange').textContent = formatCurrency(sale.change || 0);
 
   const itemsList = document.getElementById('modalItemsList');
   if (itemsList) {
-    itemsList.innerHTML = sale.items.map(it => `
-      <div class="flex justify-between items-start">
-        <div class="flex-1 pr-2">
-          <p class="font-bold">${it.name}</p>
-          <p class="text-[10px] text-slate-500">${it.qty} x ${formatCurrency(it.price)}</p>
-        </div>
-        <p class="font-bold">${formatCurrency(it.qty * it.price)}</p>
-      </div>
+    itemsList.innerHTML = (sale.items || []).map(it => `
+      <tr>
+        <td class="p-2.5 font-medium text-white">
+          <div>${it.name || 'Grocery Item'}</div>
+          ${it.sku ? `<div class="text-[10px] text-slate-400 font-mono">SKU: ${it.sku}</div>` : ''}
+        </td>
+        <td class="p-2.5 text-center font-mono font-medium text-white">${it.qty || 1}</td>
+        <td class="p-2.5 text-right font-mono text-slate-300">${formatCurrency(it.price || 0)}</td>
+        <td class="p-2.5 text-right font-mono font-semibold text-emerald-400">${formatCurrency((it.qty || 1) * (it.price || 0))}</td>
+      </tr>
     `).join('');
   }
 
-  const modal = document.getElementById('receiptModal');
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal('receiptModal');
+  lucide.createIcons();
 }
 
 function closeReceiptModal() {
-  const modal = document.getElementById('receiptModal');
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('receiptModal');
 }
 
 // ============================================================
@@ -2276,6 +2949,29 @@ function renderItemAnalyticsTable() {
   if (margEl) margEl.textContent = `${avgMargin}% Net Margin`;
   if (unitsEl) unitsEl.textContent = `${totalUnits.toLocaleString()} Units`;
 
+  const cardGrid = document.getElementById('analyticsCardGrid');
+
+  if (itemsWithMetrics.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="9" class="text-center py-12 text-slate-400">
+          <div class="flex flex-col items-center justify-center gap-2">
+            <i data-lucide="bar-chart-3" class="w-8 h-8 text-slate-600"></i>
+            <span class="text-sm font-medium text-slate-300">No item performance records found</span>
+          </div>
+        </td>
+      </tr>`;
+    if (cardGrid) {
+      cardGrid.innerHTML = `
+        <div class="col-span-full py-12 text-center text-slate-400 card-modern p-6">
+          <i data-lucide="bar-chart-3" class="w-10 h-10 text-slate-600 mx-auto mb-2"></i>
+          <h4 class="text-sm font-bold text-slate-200">No item performance records found</h4>
+        </div>`;
+    }
+    lucide.createIcons();
+    return;
+  }
+
   tbody.innerHTML = itemsWithMetrics.map(item => `
     <tr onclick="openItemInsightsModal('${item.product.sku}')" class="cursor-pointer">
       <td class="font-mono text-xs font-semibold text-blue-400">${item.product.sku}</td>
@@ -2298,6 +2994,41 @@ function renderItemAnalyticsTable() {
       </td>
     </tr>
   `).join('');
+
+  if (cardGrid) {
+    cardGrid.innerHTML = itemsWithMetrics.map(item => `
+      <div onclick="openItemInsightsModal('${item.product.sku}')" class="card-modern p-4 space-y-3 cursor-pointer hover:border-slate-700 transition">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="badge-pill-neutral">${item.product.category}</span>
+            <p class="font-mono text-[11px] text-purple-400 font-semibold mt-1">${item.product.sku}</p>
+          </div>
+          <span class="badge-pill-success font-bold">${item.margin}% Margin</span>
+        </div>
+
+        <h4 class="text-sm font-bold text-white leading-snug line-clamp-2">${item.product.name}</h4>
+
+        <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-xs font-mono">
+          <div>
+            <span class="text-[10px] text-slate-400 block font-sans">Units Sold</span>
+            <span class="font-bold text-white">${item.unitsSold} ${item.product.unit}</span>
+          </div>
+          <div class="text-right">
+            <span class="text-[10px] text-slate-400 block font-sans">Gross Revenue</span>
+            <span class="font-bold text-white">${formatCurrency(item.revenue)}</span>
+          </div>
+          <div>
+            <span class="text-[10px] text-slate-400 block font-sans">COGS</span>
+            <span class="text-slate-400">${formatCurrency(item.cogs)}</span>
+          </div>
+          <div class="text-right">
+            <span class="text-[10px] text-slate-400 block font-sans">Net Profit</span>
+            <span class="font-bold text-emerald-400">+${formatCurrency(item.profit)}</span>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
 
   lucide.createIcons();
 }
@@ -2344,15 +3075,11 @@ function openItemInsightsModal(sku) {
   const daysLeft = p.stock > 0 ? Math.round(p.stock / Math.max(1, (metrics.unitsSold / 7))) : 0;
   document.getElementById('insStockRunRate').textContent = `~${daysLeft} Days of Stock Left`;
 
-  const modal = document.getElementById('itemInsightsModal');
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
+  openAnimatedModal('itemInsightsModal');
 }
 
 function closeItemInsightsModal() {
-  const modal = document.getElementById('itemInsightsModal');
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
+  closeAnimatedModal('itemInsightsModal');
 }
 
 // ============================================================
@@ -3001,13 +3728,20 @@ function renderNotificationList() {
   }
 }
 
+let _notifDropdownTimer = null;
+
 function toggleNotificationDropdown() {
   const dropdown = document.getElementById('notificationDropdown');
   if (!dropdown) return;
 
-  const isHidden = dropdown.classList.contains('hidden');
+  if (_notifDropdownTimer) {
+    clearTimeout(_notifDropdownTimer);
+    _notifDropdownTimer = null;
+  }
+
+  const isHidden = dropdown.classList.contains('hidden') || dropdown.classList.contains('closing');
   if (isHidden) {
-    dropdown.classList.remove('hidden');
+    dropdown.classList.remove('closing', 'hidden');
     // Mark all as read when opening dropdown
     if (state.notifications) {
       state.notifications.forEach(n => n.read = true);
@@ -3015,7 +3749,12 @@ function toggleNotificationDropdown() {
     updateNotificationBadges();
     renderNotificationList();
   } else {
-    dropdown.classList.add('hidden');
+    dropdown.classList.add('closing');
+    _notifDropdownTimer = setTimeout(() => {
+      dropdown.classList.add('hidden');
+      dropdown.classList.remove('closing');
+      _notifDropdownTimer = null;
+    }, 140);
   }
 }
 
@@ -3045,20 +3784,36 @@ async function requestImmediatePosSync() {
   }
 
   try {
+    await fetchInitialCloudData();
+
     const { error } = await supabaseClient
       .from('terminals')
       .update({ pending_command: 'FORCE_SYNC' })
       .neq('terminal_id', '');
 
-    if (error) throw error;
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('pending_command') || msg.includes('schema cache')) {
+        showLivePill("Cloud refreshed! Run SQL script in Settings to enable remote POS trigger.");
+        showWebNotification(
+          "SQL Update Needed for Remote Sync",
+          "Latest cloud data refreshed. To trigger Windows POS remotely, go to Settings > View SQL Setup Script and run it once in Supabase SQL Editor.",
+          "settings"
+        );
+      } else {
+        throw error;
+      }
+    } else {
+      showLivePill("Sync signal dispatched & cloud refreshed!");
+      showWebNotification("Sync Signal Sent", "Immediate sync command sent to Windows POS terminal. Sync starting in 1-2 seconds...", "terminal");
+    }
 
-    showWebNotification("Sync Signal Sent", "⚡ Immediate sync command sent to Windows POS terminal. Sync starting in 1-2 seconds...", "terminal");
     if (btn) {
       btn.innerHTML = `<i data-lucide="check" class="w-3.5 h-3.5 text-emerald-400"></i><span>Signal Dispatched!</span>`;
       lucide.createIcons();
       setTimeout(() => {
         btn.disabled = false;
-        btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>⚡ Request Immediate POS Sync</span>`;
+        btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>Request Immediate POS Sync</span>`;
         lucide.createIcons();
       }, 4000);
     }
@@ -3067,7 +3822,7 @@ async function requestImmediatePosSync() {
     showWebNotification("Sync Request Failed", err.message || "Could not reach terminal cloud queue", "terminal");
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>⚡ Request Immediate POS Sync</span>`;
+      btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>Request Immediate POS Sync</span>`;
       lucide.createIcons();
     }
   }
@@ -3372,17 +4127,23 @@ function setupEventListeners() {
 
   // Low Stock Filter Toggle (Works seamlessly with search and category filters)
   document.getElementById('filterLowStockBtn')?.addEventListener('click', (e) => {
-    state.lowStockFilterActive = !state.lowStockFilterActive;
-    e.currentTarget.classList.toggle('border-amber-500', state.lowStockFilterActive);
-    e.currentTarget.classList.toggle('bg-amber-500/20', state.lowStockFilterActive);
-    e.currentTarget.classList.toggle('text-amber-400', state.lowStockFilterActive);
-    renderInventoryTable();
+    toggleLowStockFilterPill();
   });
 
   // Sales Search & Filters
   document.getElementById('salesSearch')?.addEventListener('input', renderSalesTable);
   document.getElementById('terminalFilter')?.addEventListener('change', renderSalesTable);
   document.getElementById('paymentMethodFilter')?.addEventListener('change', renderSalesTable);
+
+  // Buying Search, Filter & Sort
+  document.getElementById('buyingSearch')?.addEventListener('input', renderPurchasesTable);
+  document.getElementById('buyingProofFilter')?.addEventListener('change', renderPurchasesTable);
+  document.getElementById('buyingSortSelect')?.addEventListener('change', renderPurchasesTable);
+
+  // Terminals Search, Status Filter & Sort
+  document.getElementById('terminalSearch')?.addEventListener('input', renderTerminalCards);
+  document.getElementById('terminalStatusFilter')?.addEventListener('change', renderTerminalCards);
+  document.getElementById('terminalSortSelect')?.addEventListener('change', renderTerminalCards);
 
   // Refresh Button
   document.getElementById('refreshDataBtn')?.addEventListener('click', () => {

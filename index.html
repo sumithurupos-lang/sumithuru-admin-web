@@ -32,16 +32,21 @@
               900: '#0f172a',
               950: '#090d16'
             }
+          },
+          fontFamily: {
+            sans: ['Raleway', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            serif: ['Lora', 'Georgia', 'serif'],
+            mono: ['JetBrains Mono', 'Consolas', 'monospace']
           }
         }
       }
     }
   </script>
 
-  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <!-- Google Fonts: Raleway (UI Sans), Lora (Display/Heading Serif) & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,500;0,600;0,700;1,400&family=Raleway:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -54,7 +59,7 @@
   <!-- Supabase JS Client for Cloud Sync & Realtime -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-  <link rel="stylesheet" href="styles.css?v=6.0">
+  <link rel="stylesheet" href="styles.css?v=6.1">
 </head>
 <body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col md:flex-row overflow-x-hidden selection:bg-blue-600 selection:text-white pb-16 md:pb-0">
 
@@ -125,7 +130,7 @@
       <a href="#inventory" data-tab="inventory" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
         <i data-lucide="boxes" class="w-4 h-4 flex-shrink-0 text-slate-400"></i>
         <span class="sidebar-text">Inventory</span>
-        <span id="badgeLowStock" class="sidebar-text ml-auto px-2 py-0.5 text-[10px] font-semibold rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">2 Low</span>
+        <span id="badgeLowStock" class="sidebar-text ml-auto filter-pill-yellow text-[10px] font-black py-0.5 px-2 rounded-full shadow-sm">+2 Low</span>
       </a>
 
       <a href="#buying" data-tab="buying" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
@@ -142,7 +147,7 @@
       <a href="#terminals" data-tab="terminals" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
         <i data-lucide="monitor" class="w-4 h-4 flex-shrink-0 text-slate-400"></i>
         <span class="sidebar-text truncate">POS Terminals</span>
-        <span id="badgeActiveTerminals" class="sidebar-text ml-auto px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">1 Online</span>
+        <span id="badgeActiveTerminals" class="sidebar-text ml-auto px-2 py-0.5 text-[10px] font-semibold rounded bg-rose-500/15 text-rose-400 border border-rose-500/30">Offline</span>
       </a>
 
       <a href="#analytics" data-tab="analytics" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
@@ -209,9 +214,9 @@
               <span>Local Mode</span>
             </span>
             <span>•</span>
-            <span id="terminalsOnlineTopBadge" class="text-emerald-400 font-medium flex items-center gap-1">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              <span id="terminalsOnlineTopText">1 Terminal Online</span>
+            <span id="terminalsOnlineTopBadge" class="text-rose-400 font-medium flex items-center gap-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+              <span id="terminalsOnlineTopText">Terminals Offline</span>
             </span>
           </div>
         </div>
@@ -224,18 +229,23 @@
           <span id="liveSalePillText">Terminal 01: Rs. 3,500</span>
         </div>
 
+        <button onclick="triggerImmediatePosSync()" class="filter-pill-yellow text-xs py-1.5 px-3" title="Immediate Bi-Directional POS Cloud Sync">
+          <i data-lucide="zap" class="w-3.5 h-3.5 text-amber-900"></i>
+          <span>Sync POS</span>
+        </button>
+
         <button onclick="openPurchaseModal()" class="btn-primary text-xs" title="Record Inward Stock / Supplier Bill">
           <i data-lucide="plus" class="w-3.5 h-3.5"></i>
           <span>Record Inward Bill</span>
         </button>
 
         <!-- Notification Center Bell -->
-        <button id="btnNotificationBell" onclick="toggleNotificationDropdown()" class="relative p-2 text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-lg transition" title="Live Sync & Sales Notifications">
+        <button id="btnNotificationBell" onclick="toggleNotificationDropdown()" class="relative p-2 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-full transition" title="Live Sync & Sales Notifications">
           <i data-lucide="bell" class="w-4 h-4"></i>
           <span id="notifBadge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-lg shadow-red-500/30">0</span>
         </button>
 
-        <button id="refreshDataBtn" class="p-2 text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-lg transition" title="Refresh Data">
+        <button id="refreshDataBtn" class="p-2 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-full transition" title="Refresh Data">
           <i data-lucide="rotate-cw" class="w-4 h-4"></i>
         </button>
       </div>
@@ -266,88 +276,122 @@
     </div>
 
     <!-- Scrollable Workspace Tab Container -->
-    <div class="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 space-y-6 scrollbar-thin">
+    <div id="workspaceScrollContainer" class="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 space-y-6 scrollbar-thin">
 
       <!-- ================= TAB: DASHBOARD ================= -->
       <section id="tab-dashboard" class="tab-pane space-y-5">
         
         <!-- Low Stock Alert Banner (Dynamically shown when products are low) -->
-        <div id="urgentAlertBox" class="hidden p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div id="urgentAlertBox" class="hidden p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg shadow-amber-500/5">
           <div class="flex items-center space-x-3">
-            <div class="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold flex-shrink-0">
+            <div class="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold flex-shrink-0">
               <i data-lucide="alert-triangle" class="w-4 h-4"></i>
             </div>
             <div>
-              <p class="text-xs sm:text-sm font-semibold text-white">Products Require Restocking</p>
+              <p class="text-xs sm:text-sm font-bold text-white">Products Require Restocking</p>
               <p class="text-xs text-slate-300">Items below minimum stock threshold.</p>
             </div>
           </div>
-          <button onclick="switchTab('inventory')" class="btn-secondary text-xs self-start sm:self-auto">
+          <button onclick="openRestockLowStock()" class="filter-pill-yellow text-xs self-start sm:self-auto font-black shadow-sm">
             <span>Restock Catalog</span>
-            <i data-lucide="arrow-right" class="w-3 h-3"></i>
+            <i data-lucide="arrow-right" class="w-3 h-3 text-amber-900"></i>
           </button>
+        </div>
+
+        <!-- Hero Gradient Banner (Modern UI Touch from Reference Image) -->
+        <div class="hero-gradient-banner p-6 text-white relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="space-y-2 z-10 max-w-xl">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/20 backdrop-blur-md text-[11px] font-bold tracking-wider uppercase">
+              <span class="w-2 h-2 rounded-full bg-emerald-300 animate-pulse"></span>
+              <span>Sri Lanka Store Admin • LKR (Rs.)</span>
+            </div>
+            <h2 class="text-xl md:text-2xl font-black tracking-tight leading-tight">Got an Item to Stock or Price?</h2>
+            <p class="text-white/85 text-xs md:text-sm leading-relaxed">
+              Real-time counter sync • 80mm thermal bill formatting • Item-level profit margins.
+            </p>
+            <div class="flex items-center gap-2.5 pt-2 flex-wrap">
+              <button onclick="openProductEditModal(null)" class="px-4 py-2 rounded-full bg-white text-[#7048E8] font-bold text-xs shadow-lg hover:bg-slate-50 transition transform hover:-translate-y-0.5 flex items-center gap-1.5">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Add Product</span>
+              </button>
+              <button onclick="openPurchaseModal()" class="px-4 py-2 rounded-full bg-white/20 hover:bg-white/30 text-white font-bold text-xs backdrop-blur-md transition flex items-center gap-1.5">
+                <i data-lucide="truck" class="w-4 h-4"></i>
+                <span>Record Inward Bill</span>
+              </button>
+              <button onclick="triggerImmediatePosSync()" class="px-4 py-2 rounded-full bg-[#FFE57F] text-slate-900 font-extrabold text-xs shadow-md hover:bg-amber-300 transition flex items-center gap-1.5">
+                <i data-lucide="zap" class="w-4 h-4 text-amber-900"></i>
+                <span>Sync POS Now</span>
+              </button>
+            </div>
+          </div>
+          <div class="hidden md:flex items-center justify-center opacity-90 z-0 pr-4">
+            <div class="w-24 h-24 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/30 flex flex-col items-center justify-center shadow-xl">
+              <i data-lucide="shopping-bag" class="w-10 h-10 text-white"></i>
+              <span class="text-[10px] font-extrabold text-white mt-1">Live POS</span>
+            </div>
+          </div>
         </div>
 
         <!-- KPI Metric Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           
           <!-- Card 1: Today's Revenue -->
-          <div class="p-5 rounded-xl bg-slate-900 border border-slate-800">
-            <div class="flex items-center justify-between text-slate-400 text-xs font-medium">
+          <div class="card-modern p-5 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400 text-xs font-semibold">
               <span>Today's Total Sales</span>
-              <span class="p-1.5 rounded-md bg-slate-800 text-blue-400">
+              <span class="p-2 rounded-xl bg-purple-500/15 text-[#9D7BFA]">
                 <i data-lucide="banknote" class="w-4 h-4"></i>
               </span>
             </div>
-            <div class="mt-2 flex items-baseline gap-2">
-              <span class="text-2xl font-bold text-white tracking-tight font-mono" id="kpiRevenue">Rs. 0</span>
-              <span class="text-xs font-medium text-emerald-400">Live</span>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span class="text-2xl font-black text-white tracking-tight font-mono" id="kpiRevenue">Rs. 0</span>
+              <span class="text-xs font-bold text-emerald-400 bg-emerald-500/15 px-2 py-0.5 rounded-full">Live</span>
             </div>
             <p class="text-[11px] text-slate-400 mt-1">Real-time synchronized sales</p>
           </div>
 
           <!-- Card 2: Net Profit -->
-          <div class="p-5 rounded-xl bg-slate-900 border border-slate-800">
-            <div class="flex items-center justify-between text-slate-400 text-xs font-medium">
+          <div class="card-modern p-5 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400 text-xs font-semibold">
               <span>Estimated Net Profit</span>
-              <span class="p-1.5 rounded-md bg-slate-800 text-emerald-400">
+              <span class="p-2 rounded-xl bg-emerald-500/15 text-emerald-400">
                 <i data-lucide="trending-up" class="w-4 h-4"></i>
               </span>
             </div>
-            <div class="mt-2 flex items-baseline gap-2">
-              <span class="text-2xl font-bold text-emerald-400 tracking-tight font-mono" id="kpiProfit">Rs. 0</span>
-              <span class="text-xs font-medium text-slate-300">Revenue − COGS</span>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span class="text-2xl font-black text-emerald-400 tracking-tight font-mono" id="kpiProfit">Rs. 0</span>
+              <span class="text-xs font-medium text-slate-400">Revenue − COGS</span>
             </div>
-            <p class="text-[11px] text-slate-400 mt-1">Cost of Goods: <span id="kpiCogs" class="font-mono text-slate-300">Rs. 0</span></p>
+            <p class="text-[11px] text-slate-400 mt-1">Cost of Goods: <span id="kpiCogs" class="font-mono text-slate-200 font-semibold">Rs. 0</span></p>
           </div>
 
           <!-- Card 3: Orders Count -->
-          <div class="p-5 rounded-xl bg-slate-900 border border-slate-800">
-            <div class="flex items-center justify-between text-slate-400 text-xs font-medium">
+          <div class="card-modern p-5 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400 text-xs font-semibold">
               <span>Customer Bills Issued</span>
-              <span class="p-1.5 rounded-md bg-slate-800 text-slate-300">
+              <span class="p-2 rounded-xl bg-blue-500/15 text-blue-400">
                 <i data-lucide="shopping-bag" class="w-4 h-4"></i>
               </span>
             </div>
-            <div class="mt-2 flex items-baseline gap-2">
-              <span class="text-2xl font-bold text-white tracking-tight font-mono" id="kpiOrdersCount">0</span>
-              <span class="text-xs text-slate-400">Avg: <span id="kpiAvgBill" class="font-mono text-slate-200">Rs. 0</span></span>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span class="text-2xl font-black text-white tracking-tight font-mono" id="kpiOrdersCount">0</span>
+              <span class="text-xs text-slate-400">Avg: <span id="kpiAvgBill" class="font-mono text-slate-200 font-bold">Rs. 0</span></span>
             </div>
             <p class="text-[11px] text-slate-400 mt-1">Total customer checkout transactions</p>
           </div>
 
           <!-- Card 4: Terminal Status -->
-          <div class="p-5 rounded-xl bg-slate-900 border border-slate-800">
-            <div class="flex items-center justify-between text-slate-400 text-xs font-medium">
+          <div class="card-modern p-5 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400 text-xs font-semibold">
               <span>Active POS Terminals</span>
-              <span class="p-1.5 rounded-md bg-slate-800 text-emerald-400">
+              <span class="p-2 rounded-xl bg-amber-500/15 text-amber-400">
                 <i data-lucide="monitor" class="w-4 h-4"></i>
               </span>
             </div>
-            <div class="mt-2 flex items-baseline gap-2">
-              <span class="text-2xl font-bold text-white tracking-tight font-mono" id="terminalsOnlineTopBadge">POS Terminal</span>
+            <div class="mt-3 flex items-baseline gap-2">
+              <span class="text-xl font-bold text-rose-400 tracking-tight" id="kpiTerminalsStatus">All Offline</span>
             </div>
-            <p class="text-[11px] text-slate-400 mt-1">Cash in drawers: <span id="kpiCashDrawer" class="font-mono text-slate-200">Rs. 0</span></p>
+            <p class="text-[11px] text-slate-400 mt-1">Cash in drawers: <span id="kpiCashDrawer" class="font-mono text-slate-200 font-bold">Rs. 0</span></p>
           </div>
         </div>
 
@@ -400,50 +444,72 @@
 
       <!-- ================= TAB: INVENTORY & PRICING ================= -->
       <section id="tab-inventory" class="tab-pane hidden space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 class="text-base font-bold text-white">Inventory Catalog & Retail Margins</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Manage SKU barcodes, item names, supplier purchase costs, retail selling prices, and stock counts</p>
+        <div class="smart-sticky-bar space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-extrabold text-white">Inventory Catalog & Retail Margins</h3>
+                <span id="inventoryCatalogCount" class="badge-pill-neutral font-bold text-[11px]">0 Products</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-0.5">Manage SKU barcodes, retail margins, cost prices, and stock counts</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <!-- Dual View Switcher (Bento Cards vs Dense Table) -->
+              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
+                <button id="btnViewCards" onclick="switchInventoryView('cards')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                  <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                  <span>Cards</span>
+                </button>
+                <button id="btnViewTable" onclick="switchInventoryView('table')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+                  <i data-lucide="table" class="w-3.5 h-3.5"></i>
+                  <span>Table</span>
+                </button>
+              </div>
+
+              <button onclick="openBarcodeScanner('search')" class="btn-secondary text-xs flex-1 sm:flex-none justify-center">
+                <i data-lucide="scan" class="w-4 h-4 text-purple-400"></i>
+                <span>Scan Barcode</span>
+              </button>
+
+              <button onclick="openProductEditModal(null)" class="btn-primary text-xs flex-1 sm:flex-none justify-center">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Add Product</span>
+              </button>
+            </div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2">
-            <button onclick="openBarcodeScanner('search')" class="btn-secondary text-xs flex-1 sm:flex-none justify-center">
-              <i data-lucide="scan" class="w-4 h-4 text-blue-400"></i>
-              <span>Scan Barcode</span>
-            </button>
-
-            <button onclick="openProductEditModal(null)" class="btn-primary text-xs flex-1 sm:flex-none justify-center">
-              <i data-lucide="plus" class="w-4 h-4"></i>
-              <span>Add New Product</span>
-            </button>
+          <!-- Filter & Search Toolbar -->
+          <div class="flex flex-col sm:flex-row gap-3">
+            <div class="relative flex-1">
+              <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
+              <input type="text" id="inventorySearch" placeholder="Search by SKU / Barcode, Item Name, Category..." class="form-input-modern pl-10 text-xs">
+            </div>
+            <div class="flex gap-2">
+              <select id="categoryFilter" class="form-input-modern text-xs flex-1 sm:w-auto">
+                <option value="ALL">All Categories</option>
+                <option value="Groceries">Groceries & Staples</option>
+                <option value="Dairy">Dairy & Milk</option>
+                <option value="Beverages">Beverages & Drinks</option>
+                <option value="Snacks">Snacks & Biscuits</option>
+                <option value="Personal Care">Personal Care</option>
+                <option value="Household">Household</option>
+              </select>
+              <button id="filterLowStockBtn" class="btn-secondary text-xs flex-shrink-0">
+                <i data-lucide="filter" class="w-3.5 h-3.5 text-amber-400"></i>
+                <span>Low Stock</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- Filter & Search Toolbar -->
-        <div class="flex flex-col sm:flex-row gap-3">
-          <div class="relative flex-1">
-            <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
-            <input type="text" id="inventorySearch" placeholder="Search by SKU / Barcode, Item Name, Category..." class="form-input pl-10 text-xs">
-          </div>
-          <div class="flex gap-2">
-            <select id="categoryFilter" class="form-input text-xs flex-1 sm:w-auto">
-              <option value="ALL">All Categories</option>
-              <option value="Dairy">Dairy</option>
-              <option value="Beverages">Beverages</option>
-              <option value="Snacks">Snacks & Biscuits</option>
-              <option value="Grains">Grains & Rice</option>
-              <option value="Personal Care">Personal Care</option>
-              <option value="Household">Household</option>
-            </select>
-            <button id="filterLowStockBtn" class="btn-secondary text-xs flex-shrink-0">
-              <i data-lucide="filter" class="w-3.5 h-3.5 text-amber-400"></i>
-              <span>Low Stock</span>
-            </button>
-          </div>
+        <!-- Modern Bento Cards Grid View -->
+        <div id="inventoryCardGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <!-- Dynamically populated via renderInventoryCards() in app.js -->
         </div>
 
-        <!-- Inventory Table -->
-        <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <!-- Inventory Table (Inside toggleable container) -->
+        <div id="inventoryTableViewContainer" class="hidden card-modern overflow-hidden">
           <div class="overflow-x-auto scrollbar-thin">
             <table class="w-full text-left data-table whitespace-nowrap min-w-[850px]">
               <thead>
@@ -469,41 +535,76 @@
 
       <!-- ================= TAB: PURCHASES & INWARD BILLS ================= -->
       <section id="tab-buying" class="tab-pane hidden space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 class="text-base font-bold text-white">Stock Procurement & Supplier Bills</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Record incoming supplier batches, verify invoice costs, and attach photographic bill receipts</p>
+        <div class="smart-sticky-bar space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white">Stock Procurement & Supplier Bills</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Record incoming supplier batches, verify invoice costs, and attach photographic bill receipts</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <!-- Cards / Table Switcher -->
+              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
+                <button id="btnViewCards-buying" onclick="switchSectionView('buying', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+                  <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                  <span>Cards</span>
+                </button>
+                <button id="btnViewTable-buying" onclick="switchSectionView('buying', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                  <i data-lucide="table" class="w-3.5 h-3.5"></i>
+                  <span>Table</span>
+                </button>
+              </div>
+
+              <button onclick="openPurchaseModal()" class="btn-primary text-xs flex-1 sm:flex-none justify-center">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Record Inward Stock / Bill</span>
+              </button>
+            </div>
           </div>
 
-          <div class="flex items-center space-x-2">
-            <button onclick="openPurchaseModal()" class="btn-primary text-xs w-full sm:w-auto justify-center">
-              <i data-lucide="plus" class="w-4 h-4"></i>
-              <span>Record Inward Stock / Bill</span>
-            </button>
+          <!-- Buying Filter Toolbar -->
+          <div class="flex flex-col sm:flex-row gap-3">
+            <input type="text" id="buyingSearch" placeholder="Search PO #, Supplier name, Item..." class="form-input text-xs flex-1 min-w-0">
+            <div class="flex flex-wrap sm:flex-nowrap gap-2">
+              <select id="buyingProofFilter" class="form-input text-xs flex-1 sm:w-auto">
+                <option value="ALL">All Bills</option>
+                <option value="WITH_PHOTO">With Bill Photo</option>
+                <option value="NO_PHOTO">No Photo Attached</option>
+              </select>
+              <select id="buyingSortSelect" class="form-input text-xs flex-1 sm:w-auto">
+                <option value="NEWEST">Sort: Newest First</option>
+                <option value="COST_DESC">Sort: Highest Cost</option>
+                <option value="COST_ASC">Sort: Lowest Cost</option>
+                <option value="QTY_DESC">Sort: Highest Qty</option>
+              </select>
+            </div>
           </div>
         </div>
 
         <!-- Summary KPIs -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Total Stock Received (This Month)</span>
             <p class="text-xl font-bold text-white font-mono mt-1" id="kpiTotalPurchases">Rs. 0</p>
             <p class="text-xs text-slate-400 mt-0.5" id="kpiPurchaseOrdersCount">0 Purchase Invoices</p>
           </div>
-          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Stored Bill Photos</span>
             <p class="text-xl font-bold text-blue-400 font-mono mt-1" id="kpiBillPhotosCount">0 Photos</p>
             <p class="text-xs text-slate-400 mt-0.5">Attached paper invoice proofs</p>
           </div>
-          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Inventory Synchronization</span>
             <p class="text-xl font-bold text-emerald-400 font-mono mt-1">Automatic</p>
             <p class="text-xs text-slate-400 mt-0.5">Stock increases upon saving bill</p>
           </div>
         </div>
 
+        <!-- Purchases Bento Cards Grid -->
+        <div id="buyingCardGrid" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
         <!-- Purchases Table -->
-        <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <div id="buyingTableViewContainer" class="card-modern overflow-hidden">
           <div class="overflow-x-auto scrollbar-thin">
             <table class="w-full text-left data-table whitespace-nowrap min-w-[780px]">
               <thead>
@@ -527,36 +628,56 @@
 
       <!-- ================= TAB: SALES REGISTER ================= -->
       <section id="tab-sales" class="tab-pane hidden space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 class="text-base font-bold text-white">Sales Transactions & Receipts</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Complete chronological ledger of all customer transactions across all store terminals</p>
+        <div class="smart-sticky-bar space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white">Sales Transactions & Receipts</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Complete chronological ledger of all customer transactions across all store terminals</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <!-- Cards / Table Switcher -->
+              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
+                <button id="btnViewCards-sales" onclick="switchSectionView('sales', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+                  <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                  <span>Cards</span>
+                </button>
+                <button id="btnViewTable-sales" onclick="switchSectionView('sales', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                  <i data-lucide="table" class="w-3.5 h-3.5"></i>
+                  <span>Table</span>
+                </button>
+              </div>
+
+              <button onclick="exportSalesExcel()" class="btn-secondary text-xs flex-1 sm:flex-none justify-center">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-400"></i>
+                <span>Export Sales to Excel</span>
+              </button>
+            </div>
           </div>
-          <button onclick="exportSalesExcel()" class="btn-secondary text-xs w-full sm:w-auto justify-center">
-            <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-400"></i>
-            <span>Export Sales to Excel</span>
-          </button>
+
+          <!-- Filter Toolbar -->
+          <div class="flex flex-col sm:flex-row gap-3">
+            <input type="text" id="salesSearch" placeholder="Search by Invoice #, Customer name, Phone..." class="form-input text-xs flex-1">
+            <div class="flex gap-2">
+              <select id="terminalFilter" class="form-input text-xs flex-1 sm:w-auto">
+                <option value="ALL">All Terminals</option>
+                <option value="Counter Register (POS-01)">POS-01</option>
+              </select>
+              <select id="paymentMethodFilter" class="form-input text-xs flex-1 sm:w-auto">
+                <option value="ALL">All Payments</option>
+                <option value="Cash">Cash</option>
+                <option value="Card">Visa / Master</option>
+                <option value="QR">LankaQR</option>
+              </select>
+            </div>
+          </div>
         </div>
 
-        <!-- Filter Toolbar -->
-        <div class="flex flex-col sm:flex-row gap-3">
-          <input type="text" id="salesSearch" placeholder="Search by Invoice #, Customer name, Phone..." class="form-input text-xs flex-1">
-          <div class="flex gap-2">
-            <select id="terminalFilter" class="form-input text-xs flex-1 sm:w-auto">
-              <option value="ALL">All Terminals</option>
-              <option value="Counter Register (POS-01)">POS-01</option>
-            </select>
-            <select id="paymentMethodFilter" class="form-input text-xs flex-1 sm:w-auto">
-              <option value="ALL">All Payments</option>
-              <option value="Cash">Cash</option>
-              <option value="Card">Visa / Master</option>
-              <option value="QR">LankaQR</option>
-            </select>
-          </div>
-        </div>
+        <!-- Sales Bento Cards Grid -->
+        <div id="salesCardGrid" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
 
         <!-- Sales Ledger Table -->
-        <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <div id="salesTableViewContainer" class="card-modern overflow-hidden">
           <div class="overflow-x-auto scrollbar-thin">
             <table class="w-full text-left data-table whitespace-nowrap min-w-[760px]">
               <thead>
@@ -582,21 +703,59 @@
 
       <!-- ================= TAB: POS TERMINALS ================= -->
       <section id="tab-terminals" class="tab-pane hidden space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 class="text-base font-bold text-white">Store Counter Terminals & Hardware</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Monitor active counter lanes, cashier shift drawers, and network heartbeat</p>
+        <div class="smart-sticky-bar space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white">Store Counter Terminals & Hardware</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Monitor active counter lanes, cashier shift drawers, and network heartbeat</p>
+            </div>
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <!-- Cards / Table Switcher -->
+              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
+                <button id="btnViewCards-terminals" onclick="switchSectionView('terminals', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+                  <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                  <span>Cards</span>
+                </button>
+                <button id="btnViewTable-terminals" onclick="switchSectionView('terminals', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                  <i data-lucide="table" class="w-3.5 h-3.5"></i>
+                  <span>Table</span>
+                </button>
+              </div>
+              <span class="badge-neutral">Auto-pinging every 15s</span>
+            </div>
           </div>
-          <span class="badge-neutral">Auto-pinging every 10s</span>
+
+          <!-- Terminals Filter Toolbar -->
+          <div class="flex flex-col sm:flex-row gap-3">
+            <input type="text" id="terminalSearch" placeholder="Search Terminal ID, Cashier, Location..." class="form-input text-xs flex-1 min-w-0">
+            <div class="flex flex-wrap sm:flex-nowrap gap-2">
+              <select id="terminalStatusFilter" class="form-input text-xs flex-1 sm:w-auto">
+                <option value="ALL">All Statuses</option>
+                <option value="ONLINE">Online Only</option>
+                <option value="OFFLINE">Offline Only</option>
+              </select>
+              <select id="terminalSortSelect" class="form-input text-xs flex-1 sm:w-auto">
+                <option value="NAME">Sort: Terminal Name</option>
+                <option value="GROSS_DESC">Sort: Highest Gross</option>
+                <option value="SALES_DESC">Sort: Most Bills</option>
+                <option value="CASH_DESC">Sort: Drawer Cash</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="detailedTerminalGrid">
           <!-- Populated by JavaScript -->
         </div>
 
-        <div class="p-5 rounded-xl bg-slate-900 border border-slate-800">
-          <h4 class="text-sm font-semibold text-white mb-3">Shift Financial Reconciliation</h4>
-          <div class="overflow-x-auto scrollbar-thin">
+        <div class="card-modern p-5 space-y-3">
+          <h4 class="text-sm font-semibold text-white">Shift Financial Reconciliation</h4>
+
+          <!-- Terminal Reconciliation Cards -->
+          <div id="terminalReconCardGrid" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+          <!-- Terminal Reconciliation Table -->
+          <div id="terminalTableViewContainer" class="overflow-x-auto scrollbar-thin">
             <table class="w-full text-left data-table whitespace-nowrap min-w-[650px]">
               <thead>
                 <tr>
@@ -619,47 +778,60 @@
 
       <!-- ================= TAB: FINANCIAL REPORTS & ITEM-LEVEL MARGINS ================= -->
       <section id="tab-analytics" class="tab-pane hidden space-y-5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 class="text-base font-bold text-white">Item-Level Financial Reports & Profitability</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Analyze units sold, gross revenue, supplier acquisition costs, and net margins across custom timeframes</p>
-          </div>
+        <div class="smart-sticky-bar space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white">Item-Level Financial Reports & Profitability</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Analyze units sold, gross revenue, supplier acquisition costs, and net margins across custom timeframes</p>
+            </div>
 
-          <!-- Variable Period Selector -->
-          <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-xs font-medium text-slate-400">Period:</span>
-            <select id="reportPeriodSelect" class="form-input text-xs w-auto font-medium">
-              <option value="today">Today (Live)</option>
-              <option value="yesterday">Yesterday</option>
-              <option value="7days" selected>Last 7 Days (This Week)</option>
-              <option value="30days">Last 30 Days (This Month)</option>
-              <option value="all">All Time History</option>
-            </select>
-            <button onclick="exportItemPerformanceExcel()" class="btn-secondary text-xs">
-              <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i>
-              <span>Export Report</span>
-            </button>
+            <!-- Variable Period Selector & View Switcher -->
+            <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
+                <button id="btnViewCards-analytics" onclick="switchSectionView('analytics', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+                  <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                  <span>Cards</span>
+                </button>
+                <button id="btnViewTable-analytics" onclick="switchSectionView('analytics', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                  <i data-lucide="table" class="w-3.5 h-3.5"></i>
+                  <span>Table</span>
+                </button>
+              </div>
+
+              <span class="text-xs font-medium text-slate-400">Period:</span>
+              <select id="reportPeriodSelect" class="form-input text-xs w-auto font-medium">
+                <option value="today">Today (Live)</option>
+                <option value="yesterday">Yesterday</option>
+                <option value="7days" selected>Last 7 Days (This Week)</option>
+                <option value="30days">Last 30 Days (This Month)</option>
+                <option value="all">All Time History</option>
+              </select>
+              <button onclick="exportItemPerformanceExcel()" class="btn-secondary text-xs">
+                <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i>
+                <span>Export Report</span>
+              </button>
+            </div>
           </div>
         </div>
 
         <!-- Period Summary Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Gross Revenue in Period</span>
             <p class="text-xl font-bold text-white font-mono mt-1" id="repPeriodRevenue">Rs. 842,500</p>
             <span class="text-xs text-emerald-400 font-medium">+18.4% vs previous</span>
           </div>
-          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Cost of Goods Sold (COGS)</span>
             <p class="text-xl font-bold text-slate-300 font-mono mt-1" id="repPeriodCogs">Rs. 648,200</p>
             <span class="text-xs text-slate-400">Inventory cost</span>
           </div>
-          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Net Gross Profit</span>
             <p class="text-xl font-bold text-emerald-400 font-mono mt-1" id="repPeriodProfit">Rs. 194,300</p>
             <span class="text-xs text-emerald-400 font-medium" id="repPeriodMargin">23.1% Margin</span>
           </div>
-          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Total Units Sold</span>
             <p class="text-xl font-bold text-blue-400 font-mono mt-1" id="repPeriodUnits">584 Units</p>
             <span class="text-xs text-slate-400">Across all categories</span>
@@ -668,7 +840,7 @@
 
         <!-- Distribution Charts -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div class="p-5 rounded-xl bg-slate-900 border border-slate-800 flex flex-col">
+          <div class="card-modern p-5 flex flex-col">
             <h4 class="text-sm font-semibold text-white mb-1">Sales by Product Category</h4>
             <p class="text-xs text-slate-400 mb-4">Proportion of gross revenue per store aisle</p>
             <div class="relative w-full h-64 flex-1 min-h-[220px]">
@@ -676,7 +848,7 @@
             </div>
           </div>
 
-          <div class="p-5 rounded-xl bg-slate-900 border border-slate-800 flex flex-col">
+          <div class="card-modern p-5 flex flex-col">
             <h4 class="text-sm font-semibold text-white mb-1">Payment Method Distribution</h4>
             <p class="text-xs text-slate-400 mb-4">Cash drawer vs digital LankaQR and Card transactions</p>
             <div class="relative w-full h-64 flex-1 min-h-[220px]">
@@ -685,29 +857,35 @@
           </div>
         </div>
 
-        <!-- Item-by-Item Deep Profitability Table -->
-        <div class="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h4 class="text-sm font-semibold text-white">Item-by-Item Performance Matrix</h4>
-              <p class="text-xs text-slate-400">Click any product row to view price change history and sales velocity</p>
-            </div>
-            
-            <div class="flex gap-2 flex-wrap">
-              <div class="relative">
-                <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400"></i>
-                <input type="text" id="reportItemSearch" placeholder="Search item or SKU..." class="form-input pl-9 text-xs">
+        <!-- Item-by-Item Deep Profitability Matrix -->
+        <div class="card-modern p-5 space-y-4">
+          <div class="smart-sticky-bar">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-semibold text-white">Item-by-Item Performance Matrix</h4>
+                <p class="text-xs text-slate-400">Click any product row or card to view price change history and sales velocity</p>
               </div>
-              <select id="reportItemSort" class="form-input text-xs w-auto">
-                <option value="profit">Sort by Most Profitable</option>
-                <option value="units">Sort by Units Sold</option>
-                <option value="revenue">Sort by Highest Revenue</option>
-                <option value="margin">Sort by Margin %</option>
-              </select>
+              
+              <div class="flex gap-2 flex-wrap">
+                <div class="relative">
+                  <i data-lucide="search" class="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400"></i>
+                  <input type="text" id="reportItemSearch" placeholder="Search item or SKU..." class="form-input pl-9 text-xs">
+                </div>
+                <select id="reportItemSort" class="form-input text-xs w-auto">
+                  <option value="profit">Sort by Most Profitable</option>
+                  <option value="units">Sort by Units Sold</option>
+                  <option value="revenue">Sort by Highest Revenue</option>
+                  <option value="margin">Sort by Margin %</option>
+                </select>
+              </div>
             </div>
           </div>
 
-          <div class="overflow-x-auto scrollbar-thin">
+          <!-- Analytics Bento Cards Grid -->
+          <div id="analyticsCardGrid" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+          <!-- Analytics Table View -->
+          <div id="analyticsTableViewContainer" class="overflow-x-auto scrollbar-thin">
             <table class="w-full text-left data-table whitespace-nowrap min-w-[850px]">
               <thead>
                 <tr>
@@ -1608,72 +1786,103 @@
     </div>
   </div>
 
-  <!-- ================= MODAL: THERMAL RECEIPT VIEWER ================= -->
-  <div id="receiptModal" class="fixed inset-0 z-50 modal-backdrop hidden items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-750 w-full max-w-sm sm:max-w-md rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-900">
-        <h3 class="text-xs font-semibold text-white flex items-center gap-2">
-          <i data-lucide="receipt" class="w-4 h-4 text-blue-400"></i>
-          <span>Receipt Voucher</span>
-        </h3>
+  <!-- ================= MODAL: SALES RECEIPT HTML VOUCHER ================= -->
+  <div id="receiptModal" class="fixed inset-0 z-50 modal-backdrop hidden items-center justify-center p-4 overflow-y-auto" onclick="closeReceiptModal()">
+    <div class="bg-slate-900 border border-slate-750 w-full max-w-lg rounded-xl shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]" onclick="event.stopPropagation()">
+      <!-- Header -->
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-850">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+            <i data-lucide="receipt" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-xs font-bold text-white uppercase tracking-wider">Sales Receipt Voucher</h3>
+            <p id="modalDate" class="text-[11px] text-slate-400 font-mono">2026-12-04 • Counter Receipt</p>
+          </div>
+        </div>
         <button onclick="closeReceiptModal()" class="text-slate-400 hover:text-white p-1">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
 
-      <div class="p-4 sm:p-5 overflow-y-auto bg-slate-100 text-slate-900 font-mono text-xs space-y-2 m-3 rounded-lg shadow-inner scrollbar-thin">
-        <div class="text-center border-b border-dashed border-slate-400 pb-2">
-          <p id="receiptModalStoreName" class="font-bold text-sm uppercase">SUMITHURU ENTERPRISES</p>
-          <p id="receiptModalAddress" class="text-[11px] text-slate-600">No. 42, Galle Road, Colombo 03, Sri Lanka</p>
-          <p id="receiptModalPhone" class="text-[11px] text-slate-600">Tel: +94 11 234 5678</p>
-        </div>
-
-        <div class="flex justify-between text-[11px] border-b border-dashed border-slate-400 pb-2">
+      <!-- Voucher Body (Dark Slate Modern UI matching Inward Voucher) -->
+      <div class="p-5 space-y-4 overflow-y-auto scrollbar-thin text-xs">
+        <!-- Customer & Invoice Banner -->
+        <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
           <div>
-            <p>Inv: <span id="modalInvNum" class="font-bold">INV-001</span></p>
-            <p>Cashier: <span id="modalCashier">Amal</span></p>
+            <p class="text-[10px] text-slate-400 uppercase font-semibold">Customer / Counter</p>
+            <p id="modalCustomer" class="text-sm font-bold text-white mt-0.5">Walk-in Customer</p>
+            <p class="text-[10px] text-slate-400 mt-0.5">
+              Cashier: <span id="modalCashier" class="text-slate-300 font-medium">Cashier</span> • Lane: <span id="modalLane" class="text-slate-300 font-mono">01</span>
+            </p>
           </div>
           <div class="text-right">
-            <p id="modalDate">2026-11-12</p>
-            <p>Lane: <span id="modalLane">01</span></p>
+            <p class="text-[10px] text-slate-400 uppercase font-semibold">Receipt / Invoice No.</p>
+            <p id="modalInvNum" class="text-sm font-bold text-blue-400 font-mono mt-0.5">INV-001</p>
           </div>
         </div>
 
-        <div id="modalItemsList" class="space-y-1.5 border-b border-dashed border-slate-400 pb-2">
-          <!-- Injected items -->
+        <!-- Line Items Table -->
+        <div class="rounded-lg border border-slate-800 overflow-hidden bg-slate-950/60">
+          <table class="w-full text-left">
+            <thead class="bg-slate-850 border-b border-slate-800 text-[11px] text-slate-400">
+              <tr>
+                <th class="p-2.5">Item Description</th>
+                <th class="p-2.5 text-center">Qty</th>
+                <th class="p-2.5 text-right">Unit Price</th>
+                <th class="p-2.5 text-right">Total</th>
+              </tr>
+            </thead>
+            <tbody id="modalItemsList" class="divide-y divide-slate-800 text-slate-200">
+              <!-- Dynamically populated via openReceiptModal() -->
+            </tbody>
+          </table>
         </div>
 
-        <div class="space-y-1 text-right text-xs pt-1">
-          <div class="flex justify-between">
+        <!-- Totals & Payment Summary -->
+        <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 font-mono">
+          <div class="flex justify-between text-slate-400 text-xs">
             <span>Subtotal:</span>
-            <span id="modalSubtotal">Rs. 0</span>
+            <span id="modalSubtotal" class="text-slate-200">Rs. 0</span>
           </div>
-          <div class="flex justify-between text-slate-600">
+          <div class="flex justify-between text-slate-400 text-xs">
             <span>Discount:</span>
-            <span id="modalDiscount">Rs. 0</span>
+            <span id="modalDiscount" class="text-amber-400">Rs. 0</span>
           </div>
-          <div class="flex justify-between font-bold text-sm border-t border-dashed border-slate-400 pt-1">
-            <span>NET TOTAL:</span>
-            <span id="modalTotal">Rs. 0</span>
+          <div class="flex justify-between text-slate-400 text-xs">
+            <span>Paid (<span id="modalPayment" class="text-blue-400 font-semibold">Cash</span>):</span>
+            <span id="modalTendered" class="text-slate-200">Rs. 0</span>
           </div>
-          <div class="flex justify-between text-[11px] text-slate-600">
-            <span>Paid (<span id="modalPayment">Cash</span>):</span>
-            <span id="modalTendered">Rs. 0</span>
+          <div class="flex justify-between text-slate-400 text-xs">
+            <span>Change Given:</span>
+            <span id="modalChange" class="text-slate-300">Rs. 0</span>
           </div>
-          <div class="flex justify-between text-[11px] text-slate-600">
-            <span>Change:</span>
-            <span id="modalChange">Rs. 0</span>
+          <div class="pt-2 border-t border-slate-800 flex justify-between items-center text-sm">
+            <span class="font-bold text-white">Net Total (LKR):</span>
+            <span id="modalTotal" class="font-bold text-emerald-400 text-base">Rs. 0</span>
           </div>
         </div>
 
-        <div class="text-center text-[10px] text-slate-500 pt-2 border-t border-dashed border-slate-400">
-          <p id="receiptModalFooter">Thank You For Shopping With Us!</p>
-          <p>Sumithuru POS System</p>
+        <!-- Store Header & Footer Info Card -->
+        <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400">
+          <div>
+            <p id="receiptModalStoreName" class="font-bold text-slate-200 uppercase">SUMITHURU ENTERPRISES</p>
+            <p id="receiptModalAddress">No. 42, Galle Road, Colombo 03, Sri Lanka</p>
+          </div>
+          <div class="sm:text-right">
+            <p id="receiptModalPhone" class="font-mono">Tel: +94 11 234 5678</p>
+            <p id="receiptModalFooter" class="text-emerald-400/90">Thank You For Shopping With Us!</p>
+          </div>
         </div>
       </div>
 
-      <div class="px-5 py-3 border-t border-slate-800 bg-slate-900 flex justify-end">
-        <button onclick="closeReceiptModal()" class="btn-secondary text-xs">
+      <!-- Footer Buttons -->
+      <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex items-center justify-between">
+        <button onclick="window.print()" type="button" class="btn-secondary text-xs">
+          <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+          <span>Print Voucher</span>
+        </button>
+        <button onclick="closeReceiptModal()" type="button" class="btn-primary text-xs">
           Close
         </button>
       </div>
