@@ -426,6 +426,24 @@ async function initSupabaseClient() {
 }
 
 // Convert Supabase transaction record to Admin Hub Sale structure
+function getLocalDateStr(d) {
+  const dt = d ? new Date(d) : new Date();
+  if (isNaN(dt.getTime())) return getLocalDateStr(new Date());
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function findCatalogProduct(sku, title) {
+  const s = String(sku || '').trim().toLowerCase();
+  const t = String(title || '').trim().toLowerCase();
+  return (state.products || []).find(p =>
+    (s && String(p.sku || '').trim().toLowerCase() === s) ||
+    (t && String(p.name || '').trim().toLowerCase() === t)
+  );
+}
+
 function parseCloudTransaction(tx) {
   let lineItems = [];
   try {
@@ -434,38 +452,57 @@ function parseCloudTransaction(tx) {
 
   let totalCogs = 0;
   const items = (Array.isArray(lineItems) && lineItems.length > 0) ? lineItems.map(li => {
+    const sku = String(li.Sku || li.sku || '');
+    const name = String(li.Title || li.name || tx.item_title || 'Grocery Item');
     const qty = parseFloat(li.Quantity || li.quantity || 1) || 1;
     const price = parseFloat(li.UnitPrice || li.price || 0) || 0;
-    const cost = parseFloat(li.UnitCost || li.unitCost || 0) || 0;
+    let cost = parseFloat(li.UnitCost || li.unitCost || 0) || 0;
+    if (cost <= 0) {
+      const cat = findCatalogProduct(sku, name);
+      if (cat) cost = parseFloat(cat.costPrice) || 0;
+    }
     totalCogs += (cost * qty);
     return {
-      sku: String(li.Sku || li.sku || ''),
-      name: String(li.Title || li.name || tx.item_title || 'Grocery Item'),
-      qty: qty,
-      price: price,
-      cost: cost
+      sku,
+      name,
+      qty,
+      price,
+      cost
     };
-  }) : [{
-    sku: String(tx.item_sku || ''),
-    name: String(tx.item_title || 'Grocery Item'),
-    qty: 1,
-    price: parseFloat(tx.total_amount) || 0,
-    cost: 0
-  }];
+  }) : (() => {
+    const sku = String(tx.item_sku || '');
+    const name = String(tx.item_title || 'Grocery Item');
+    const cat = findCatalogProduct(sku, name);
+    const qty = parseFloat(tx.quantity) || 1;
+    const totalVal = parseFloat(tx.total_amount) || 0;
+    const cost = cat ? (parseFloat(cat.costPrice) || 0) : 0;
+    totalCogs += (cost * qty);
+    return [{
+      sku,
+      name,
+      qty,
+      price: qty > 0 ? (totalVal / qty) : totalVal,
+      cost
+    }];
+  })();
 
   const total = parseFloat(tx.total_amount) || 0;
+  const tax = parseFloat(tx.tax) || 0;
   const subtotal = parseFloat(tx.amount) || total;
   const discount = parseFloat(tx.discount) || 0;
-  const profit = Math.max(0, total - totalCogs);
+  const netSalesExclTax = Math.max(0, total - tax);
+  const profit = Math.max(0, netSalesExclTax - totalCogs);
 
   let timeStr = '12:00';
-  let dateStr = new Date().toISOString().slice(0, 10);
+  let dateStr = getLocalDateStr(new Date());
+  let hour = 12;
   if (tx.date) {
     try {
       const d = new Date(tx.date);
       if (!isNaN(d.getTime())) {
         timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        dateStr = d.toISOString().slice(0, 10);
+        dateStr = getLocalDateStr(d);
+        hour = d.getHours();
       }
     } catch(e) {}
   }
@@ -476,12 +513,14 @@ function parseCloudTransaction(tx) {
     invoiceNum: String(tx.transaction_number || `INV-${tx.id}`),
     time: timeStr,
     date: dateStr,
+    hour: hour,
     terminal: String(tx.synced_by || 'Terminal 01'),
     cashier: cashierName,
     customer: String(tx.contact_name || 'Walk-in Customer'),
     paymentMethod: String(tx.payment_method || 'Cash'),
     subtotal: subtotal,
     discount: discount,
+    tax: tax,
     total: total,
     cogs: totalCogs,
     profit: profit,
@@ -493,37 +532,39 @@ function parseCloudTransaction(tx) {
 
 function updateTerminalStatsFromSales() {
   if (!state.terminals || state.terminals.length === 0) return;
+  const todayStr = getLocalDateStr(new Date());
 
   state.terminals.forEach(term => {
     const termSales = (state.sales || []).filter(s => {
+      if (s.date && s.date !== todayStr) return false;
       const termId = (term.id || '').toLowerCase();
       const termName = (term.name || '').toLowerCase();
       const saleTerm = (s.terminal || '').toLowerCase();
       return saleTerm.includes(termId) || termName.includes(saleTerm) || state.terminals.length === 1;
     });
 
-    if (termSales.length > 0) {
-      let cashTotal = 0;
-      let cardTotal = 0;
-      let gross = 0;
+    let cashTotal = 0;
+    let cardTotal = 0;
+    let gross = 0;
 
-      termSales.forEach(s => {
-        const amt = parseFloat(s.total) || 0;
-        gross += amt;
-        if (s.paymentMethod && s.paymentMethod.toLowerCase().includes('cash')) {
-          cashTotal += amt;
-        } else {
-          cardTotal += amt;
-        }
-      });
-
-      term.ordersCount = Math.max(term.ordersCount || 0, termSales.length);
-      term.cashInDrawer = Math.max(term.cashInDrawer || 0, cashTotal);
-      term.cardTotal = Math.max(term.cardTotal || 0, cardTotal);
-      term.grossTotal = Math.max(term.grossTotal || 0, gross);
-      if (termSales[0] && termSales[0].time) {
-        term.lastTxTime = termSales[0].time;
+    termSales.forEach(s => {
+      const amt = parseFloat(s.total) || 0;
+      gross += amt;
+      if (s.paymentMethod && s.paymentMethod.toLowerCase().includes('cash')) {
+        cashTotal += amt;
+      } else {
+        cardTotal += amt;
       }
+    });
+
+    term.ordersCount = termSales.length;
+    term.cardTotal = cardTotal;
+    term.grossTotal = gross;
+    if (!term.hasHeartbeatDrawer) {
+      term.cashInDrawer = cashTotal;
+    }
+    if (termSales.length > 0 && termSales[0].time) {
+      term.lastTxTime = termSales[0].time;
     }
   });
 }
@@ -646,6 +687,7 @@ async function fetchCloudData() {
             status: isOnline ? 'ONLINE' : 'OFFLINE',
             ordersCount: parseInt(t.today_sales_count) || 0,
             cashInDrawer: parseFloat(t.drawer_cash) || 0,
+            hasHeartbeatDrawer: t.drawer_cash != null,
             cardTotal: 0,
             grossTotal: parseFloat(t.today_revenue) || 0,
             lastTxTime: t.last_heartbeat ? new Date(t.last_heartbeat).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Never',
@@ -696,6 +738,18 @@ function handleIncomingTransaction(row) {
     if (!state.sales.some(s => s.invoiceNum === newSale.invoiceNum)) {
       state.sales.unshift(newSale);
       saveStoredItem(STORAGE_KEYS.SALES, state.sales);
+
+      let stockChanged = false;
+      (newSale.items || []).forEach(it => {
+        const cat = findCatalogProduct(it.sku, it.name);
+        if (cat) {
+          cat.stock = Math.max(0, (Number(cat.stock) || 0) - (Number(it.qty) || 0));
+          stockChanged = true;
+        }
+      });
+      if (stockChanged) {
+        saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
+      }
     }
 
     showLivePill(`⚡ New Sale: ${newSale.terminal} — ${formatCurrency(newSale.total)}`);
@@ -738,7 +792,10 @@ function handleIncomingItemUpdate(row) {
     });
   }
   saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
+  renderInventoryCards();
   renderInventoryTable();
+  updateBadges();
+  renderKPICards();
 
   showWebNotification(
     'Inventory Synced from Counter',
@@ -763,7 +820,10 @@ function handleIncomingTerminalUpdate(row) {
     term.status = newStatus;
     term.ordersCount = parseInt(row.today_sales_count) || term.ordersCount;
     term.grossTotal = parseFloat(row.today_revenue) || term.grossTotal;
-    term.cashInDrawer = parseFloat(row.drawer_cash) || term.cashInDrawer;
+    if (row.drawer_cash != null && !isNaN(parseFloat(row.drawer_cash))) {
+      term.cashInDrawer = parseFloat(row.drawer_cash);
+      term.hasHeartbeatDrawer = true;
+    }
     term.lastTxTime = row.last_heartbeat ? new Date(row.last_heartbeat).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now';
     term.lastHeartbeatRaw = row.last_heartbeat || new Date().toISOString();
     term.cashier = row.cashier_name || term.cashier;
@@ -786,6 +846,7 @@ function handleIncomingTerminalUpdate(row) {
       status: newStatus,
       ordersCount: parseInt(row.today_sales_count) || 0,
       cashInDrawer: parseFloat(row.drawer_cash) || 0,
+      hasHeartbeatDrawer: row.drawer_cash != null,
       cardTotal: 0,
       grossTotal: parseFloat(row.today_revenue) || 0,
       lastTxTime: row.last_heartbeat ? new Date(row.last_heartbeat).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
@@ -1516,6 +1577,98 @@ function initCharts() {
       }
     });
   }
+
+  updateChartsFromState();
+}
+
+function updateChartsFromState() {
+  const todayStr = getLocalDateStr(new Date());
+  const sales = state.sales || [];
+
+  // 1. Intraday Cumulative Sales Curve (Today)
+  if (hourlyChartInstance) {
+    const slotHours = [9, 11, 13, 15, 17, 19, 21, 23];
+    const slotLabels = ['09:00', '11:00', '13:00', '15:00', '17:00', '19:00', '21:00', '23:00'];
+    const buckets = new Array(slotHours.length).fill(0);
+    const todaySales = sales.filter(s => !s.date || s.date === todayStr);
+    const sourceSales = todaySales.length > 0 ? todaySales : [];
+
+    sourceSales.forEach(s => {
+      const h = (typeof s.hour === 'number' && !isNaN(s.hour)) ? s.hour : 12;
+      const amt = parseFloat(s.total) || 0;
+      for (let i = 0; i < slotHours.length; i++) {
+        if (h <= slotHours[i]) {
+          buckets[i] += amt;
+        }
+      }
+    });
+
+    hourlyChartInstance.data.labels = slotLabels;
+    hourlyChartInstance.data.datasets[0].label = `Today's Cumulative Sales (${state.settings?.currencySymbol || 'LKR '})`;
+    hourlyChartInstance.data.datasets[0].data = buckets.map(v => Math.round(v * 100) / 100);
+    hourlyChartInstance.update('none');
+  }
+
+  // 2. Category Revenue Breakdown
+  if (categoryPieChartInstance) {
+    const catTotals = {};
+    sales.forEach(s => {
+      const items = s.items || [];
+      const grossSum = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0);
+      const netSale = Math.max(0, (parseFloat(s.total) || 0) - (parseFloat(s.tax) || 0));
+      const factor = grossSum > 0 ? (netSale / grossSum) : 1;
+
+      items.forEach(it => {
+        const prod = findCatalogProduct(it.sku, it.name);
+        const cat = (prod && prod.category) ? prod.category : 'General';
+        const lineRev = ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)) * factor;
+        catTotals[cat] = (catTotals[cat] || 0) + lineRev;
+      });
+    });
+
+    const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
+    if (sortedCats.length > 0) {
+      const top = sortedCats.slice(0, 5);
+      const rest = sortedCats.slice(5).reduce((acc, x) => acc + x[1], 0);
+      if (rest > 0) top.push(['Other', rest]);
+      categoryPieChartInstance.data.labels = top.map(x => x[0]);
+      categoryPieChartInstance.data.datasets[0].data = top.map(x => Math.round(x[1] * 100) / 100);
+      categoryPieChartInstance.data.datasets[0].backgroundColor = ['#6366f1', '#10b981', '#f59e0b', '#06b6d4', '#ec4899', '#8b5cf6'];
+    } else {
+      categoryPieChartInstance.data.labels = ['No Sales Yet'];
+      categoryPieChartInstance.data.datasets[0].data = [0];
+      categoryPieChartInstance.data.datasets[0].backgroundColor = ['#334155'];
+    }
+    categoryPieChartInstance.update('none');
+  }
+
+  // 3. Payment Method Breakdown
+  if (paymentPieChartInstance) {
+    let cashTotal = 0;
+    let cardTotal = 0;
+    let qrTotal = 0;
+    sales.forEach(s => {
+      const amt = parseFloat(s.total) || 0;
+      const pm = String(s.paymentMethod || 'Cash').toLowerCase();
+      if (pm.includes('cash')) cashTotal += amt;
+      else if (pm.includes('qr') || pm.includes('mobile') || pm.includes('wallet')) qrTotal += amt;
+      else cardTotal += amt;
+    });
+
+    if (cashTotal + cardTotal + qrTotal > 0) {
+      paymentPieChartInstance.data.labels = ['Cash Drawer', 'Visa / Master Card', 'LankaQR / Digital'];
+      paymentPieChartInstance.data.datasets[0].data = [
+        Math.round(cashTotal * 100) / 100,
+        Math.round(cardTotal * 100) / 100,
+        Math.round(qrTotal * 100) / 100
+      ];
+      paymentPieChartInstance.data.datasets[0].backgroundColor = ['#10b981', '#6366f1', '#8b5cf6'];
+    } else {
+      paymentPieChartInstance.data.labels = ['Cash Drawer', 'Visa / Master Card', 'LankaQR / Digital'];
+      paymentPieChartInstance.data.datasets[0].data = [0, 0, 0];
+    }
+    paymentPieChartInstance.update('none');
+  }
 }
 
 // Render All Views
@@ -1528,6 +1681,7 @@ function renderAllViews() {
   renderPurchasesTable();
   renderSalesTable();
   renderItemAnalyticsTable();
+  updateChartsFromState();
   updateBadges();
 }
 
@@ -2872,32 +3026,60 @@ function closeReceiptModal() {
 // 5. ADVANCED FINANCIAL REPORTS & ITEM-LEVEL INSIGHTS
 // ============================================================
 function getItemSalesMetrics(sku, period) {
-  let multiplier = 1.0;
-  if (period === 'today') multiplier = 1.0;
-  else if (period === 'yesterday') multiplier = 0.9;
-  else if (period === '7days') multiplier = 4.8;
-  else if (period === '30days') multiplier = 18.5;
-  else multiplier = 36.0; // all time
-
   const product = state.products.find(p => p.sku === sku);
   if (!product) return { unitsSold: 0, revenue: 0, cogs: 0, profit: 0, margin: 0 };
 
-  let todayUnits = 0;
-  state.sales.forEach(s => {
-    s.items.forEach(it => {
-      if (it.sku === sku || it.name === product.name) {
-        todayUnits += it.qty;
+  const now = new Date();
+  const todayStr = getLocalDateStr(now);
+  const yestDate = new Date(now);
+  yestDate.setDate(yestDate.getDate() - 1);
+  const yestStr = getLocalDateStr(yestDate);
+
+  let minDateStr = null;
+  if (period === '7days') {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 6);
+    minDateStr = getLocalDateStr(d);
+  } else if (period === '30days') {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 29);
+    minDateStr = getLocalDateStr(d);
+  }
+
+  const targetSku = String(sku || '').trim().toLowerCase();
+  const targetName = String(product.name || '').trim().toLowerCase();
+
+  let unitsSold = 0;
+  let revenue = 0;
+  let cogs = 0;
+
+  (state.sales || []).forEach(s => {
+    const sDate = s.date || todayStr;
+    if (period === 'today' && sDate !== todayStr) return;
+    if (period === 'yesterday' && sDate !== yestStr) return;
+    if (minDateStr && sDate < minDateStr) return;
+
+    const items = s.items || [];
+    const grossSum = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0);
+    const netExclTax = Math.max(0, (parseFloat(s.total) || 0) - (parseFloat(s.tax) || 0));
+    const discountFactor = grossSum > 0 ? (netExclTax / grossSum) : 1;
+
+    items.forEach(it => {
+      const itSku = String(it.sku || '').trim().toLowerCase();
+      const itName = String(it.name || '').trim().toLowerCase();
+      if ((targetSku && itSku === targetSku) || (targetName && itName === targetName)) {
+        const qty = parseFloat(it.qty) || 1;
+        const unitPrice = parseFloat(it.price) || parseFloat(product.sellPrice) || 0;
+        const unitCost = (parseFloat(it.cost) > 0 ? parseFloat(it.cost) : parseFloat(product.costPrice)) || 0;
+        unitsSold += qty;
+        revenue += (qty * unitPrice) * discountFactor;
+        cogs += (qty * unitCost);
       }
     });
   });
 
-  if (todayUnits === 0) todayUnits = 2; // base activity
-
-  const unitsSold = Math.round(todayUnits * multiplier);
-  const revenue = unitsSold * product.sellPrice;
-  const cogs = unitsSold * product.costPrice;
   const profit = revenue - cogs;
-  const margin = revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : 0;
+  const margin = revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : '0.0';
 
   return { unitsSold, revenue, cogs, profit, margin };
 }
@@ -4031,7 +4213,7 @@ function setupEventListeners() {
     }
 
     const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10) + ' ' + now.toTimeString().slice(0, 5);
+    const dateStr = getLocalDateStr(now) + ' ' + now.toTimeString().slice(0, 5);
     const newPurchase = {
       id: 'purch-' + Date.now(),
       date: dateStr,
