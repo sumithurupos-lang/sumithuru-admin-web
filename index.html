@@ -1,15 +1,36 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="graphite" data-mode="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Sumithuru Enterprises — Store Management System</title>
   
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2220%22 fill=%22%232563eb%22/><text x=%2250%%22 y=%2255%%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 font-family=%22sans-serif%22 font-size=%2250%22 font-weight=%22bold%22 fill=%22white%22>SE</text></svg>">
-  <meta name="theme-color" content="#0b0f19">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2216%22 fill=%22%23E8A33D%22/><text x=%2250%%22 y=%2255%%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 font-family=%22sans-serif%22 font-size=%2250%22 font-weight=%22bold%22 fill=%22%231A1408%22>SE</text></svg>">
+  <meta name="theme-color" content="#161513">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sumithuru Admin">
+
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem('cloudpos_theme_settings');
+        var parsed = raw ? JSON.parse(raw) : {};
+        var p = String(parsed.palette || 'graphite').toLowerCase().trim();
+        var m = String(parsed.mode || 'dark').toLowerCase().trim() === 'light' ? 'light' : 'dark';
+        var map = {
+          'webmodern': 'graphite', 'web hub modern': 'graphite', 'purple': 'graphite', 'royal violet': 'graphite', 'sunset': 'graphite', 'sunset amber': 'graphite', 'graphite amber': 'graphite',
+          'slate': 'mono-ink', 'minimal slate': 'mono-ink', 'mono ink': 'mono-ink',
+          'emerald': 'forest', 'emerald green': 'forest', 'forest': 'forest',
+          'ocean': 'harbor-blue', 'ocean azure': 'harbor-blue', 'harbor blue': 'harbor-blue',
+          'terracotta': 'terracotta',
+          'teal signal': 'teal-signal', 'teal': 'teal-signal'
+        };
+        document.documentElement.setAttribute('data-theme', map[p] || (['graphite','forest','harbor-blue','terracotta','teal-signal','mono-ink'].indexOf(p) >= 0 ? p : 'graphite'));
+        document.documentElement.setAttribute('data-mode', m);
+      } catch (e) {}
+    })();
+  </script>
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -59,7 +80,7 @@
   <!-- Supabase JS Client for Cloud Sync & Realtime -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-  <link rel="stylesheet" href="styles.css?v=6.1">
+  <link rel="stylesheet" href="styles.css?v=7.3">
 </head>
 <body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col md:flex-row overflow-x-hidden selection:bg-blue-600 selection:text-white pb-16 md:pb-0">
 
@@ -304,36 +325,36 @@
           </button>
         </div>
 
-        <!-- Hero Gradient Banner (Modern UI Touch from Reference Image) -->
-        <div class="hero-gradient-banner p-6 text-white relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <!-- Hero Banner (Flat Neutral Surface, 8px card, 6px buttons) -->
+        <div class="hero-gradient-banner p-6 relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div class="space-y-2 z-10 max-w-xl">
-            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/20 backdrop-blur-md text-[11px] font-bold tracking-wider uppercase">
-              <span class="w-2 h-2 rounded-full bg-emerald-300 animate-pulse"></span>
+            <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-[11px] font-bold tracking-wider uppercase text-slate-300">
+              <span class="w-2 h-2 rounded-full" style="background: var(--success);"></span>
               <span>Sri Lanka Store Admin • LKR (Rs.)</span>
             </div>
-            <h2 class="text-xl md:text-2xl font-black tracking-tight leading-tight">Got an Item to Stock or Price?</h2>
-            <p class="text-white/85 text-xs md:text-sm leading-relaxed">
+            <h2 class="text-xl md:text-2xl font-black tracking-tight leading-tight text-white">Got an Item to Stock or Price?</h2>
+            <p class="text-slate-300 text-xs md:text-sm leading-relaxed">
               Real-time counter sync • 80mm thermal bill formatting • Item-level profit margins.
             </p>
             <div class="flex items-center gap-2.5 pt-2 flex-wrap">
-              <button onclick="openProductEditModal(null)" class="px-4 py-2 rounded-full bg-white text-[#7048E8] font-bold text-xs shadow-lg hover:bg-slate-50 transition transform hover:-translate-y-0.5 flex items-center gap-1.5">
+              <button onclick="openProductEditModal(null)" class="btn-primary text-xs">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span>Add Product</span>
               </button>
-              <button onclick="openPurchaseModal()" class="px-4 py-2 rounded-full bg-white/20 hover:bg-white/30 text-white font-bold text-xs backdrop-blur-md transition flex items-center gap-1.5">
+              <button onclick="openPurchaseModal()" class="btn-secondary text-xs">
                 <i data-lucide="truck" class="w-4 h-4"></i>
                 <span>Record Inward Bill</span>
               </button>
-              <button onclick="triggerImmediatePosSync()" class="px-4 py-2 rounded-full bg-[#FFE57F] text-slate-900 font-extrabold text-xs shadow-md hover:bg-amber-300 transition flex items-center gap-1.5">
-                <i data-lucide="zap" class="w-4 h-4 text-amber-900"></i>
+              <button onclick="triggerImmediatePosSync()" class="btn-secondary text-xs">
+                <i data-lucide="zap" class="w-4 h-4 text-accent"></i>
                 <span>Sync POS Now</span>
               </button>
             </div>
           </div>
-          <div class="hidden md:flex items-center justify-center opacity-90 z-0 pr-4">
-            <div class="w-24 h-24 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/30 flex flex-col items-center justify-center shadow-xl">
-              <i data-lucide="shopping-bag" class="w-10 h-10 text-white"></i>
-              <span class="text-[10px] font-extrabold text-white mt-1">Live POS</span>
+          <div class="hidden md:flex items-center justify-center z-0 pr-2">
+            <div class="w-24 h-24 rounded-xl bg-slate-800 border border-slate-700 flex flex-col items-center justify-center">
+              <i data-lucide="shopping-bag" class="w-9 h-9 text-accent"></i>
+              <span class="text-[10px] font-extrabold text-white mt-1.5">Live POS</span>
             </div>
           </div>
         </div>
@@ -345,7 +366,7 @@
           <div class="card-modern p-5 flex flex-col justify-between">
             <div class="flex items-center justify-between text-slate-400 text-xs font-semibold">
               <span>Today's Total Sales</span>
-              <span class="p-2 rounded-xl bg-purple-500/15 text-[#9D7BFA]">
+              <span class="p-2 rounded-md border border-[var(--border)] bg-[var(--surface-raised)] text-accent">
                 <i data-lucide="banknote" class="w-4 h-4"></i>
               </span>
             </div>
@@ -462,19 +483,19 @@
 
             <div class="flex flex-wrap items-center gap-2.5">
               <!-- Dual View Switcher (Bento Cards vs Dense Table) -->
-              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
-                <button id="btnViewCards" onclick="switchInventoryView('cards')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+              <div class="view-switcher-track">
+                <button id="btnViewCards" onclick="switchInventoryView('cards')" class="view-switcher-btn is-active">
                   <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
                   <span>Cards</span>
                 </button>
-                <button id="btnViewTable" onclick="switchInventoryView('table')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+                <button id="btnViewTable" onclick="switchInventoryView('table')" class="view-switcher-btn">
                   <i data-lucide="table" class="w-3.5 h-3.5"></i>
                   <span>Table</span>
                 </button>
               </div>
 
               <button onclick="openBarcodeScanner('search')" class="btn-secondary text-xs flex-1 sm:flex-none justify-center">
-                <i data-lucide="scan" class="w-4 h-4 text-purple-400"></i>
+                <i data-lucide="scan" class="w-4 h-4 text-accent"></i>
                 <span>Scan Barcode</span>
               </button>
 
@@ -589,12 +610,12 @@
 
             <div class="flex flex-wrap items-center gap-2.5">
               <!-- Cards / Table Switcher -->
-              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
-                <button id="btnViewCards-buying" onclick="switchSectionView('buying', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+              <div class="view-switcher-track">
+                <button id="btnViewCards-buying" onclick="switchSectionView('buying', 'cards')" class="view-switcher-btn">
                   <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
                   <span>Cards</span>
                 </button>
-                <button id="btnViewTable-buying" onclick="switchSectionView('buying', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                <button id="btnViewTable-buying" onclick="switchSectionView('buying', 'table')" class="view-switcher-btn is-active">
                   <i data-lucide="table" class="w-3.5 h-3.5"></i>
                   <span>Table</span>
                 </button>
@@ -682,12 +703,12 @@
 
             <div class="flex flex-wrap items-center gap-2.5">
               <!-- Cards / Table Switcher -->
-              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
-                <button id="btnViewCards-sales" onclick="switchSectionView('sales', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+              <div class="view-switcher-track">
+                <button id="btnViewCards-sales" onclick="switchSectionView('sales', 'cards')" class="view-switcher-btn">
                   <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
                   <span>Cards</span>
                 </button>
-                <button id="btnViewTable-sales" onclick="switchSectionView('sales', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                <button id="btnViewTable-sales" onclick="switchSectionView('sales', 'table')" class="view-switcher-btn is-active">
                   <i data-lucide="table" class="w-3.5 h-3.5"></i>
                   <span>Table</span>
                 </button>
@@ -756,12 +777,12 @@
             </div>
             <div class="flex items-center gap-2.5 flex-wrap">
               <!-- Cards / Table Switcher -->
-              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
-                <button id="btnViewCards-terminals" onclick="switchSectionView('terminals', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+              <div class="view-switcher-track">
+                <button id="btnViewCards-terminals" onclick="switchSectionView('terminals', 'cards')" class="view-switcher-btn">
                   <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
                   <span>Cards</span>
                 </button>
-                <button id="btnViewTable-terminals" onclick="switchSectionView('terminals', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                <button id="btnViewTable-terminals" onclick="switchSectionView('terminals', 'table')" class="view-switcher-btn is-active">
                   <i data-lucide="table" class="w-3.5 h-3.5"></i>
                   <span>Table</span>
                 </button>
@@ -832,12 +853,12 @@
 
             <!-- Variable Period Selector & View Switcher -->
             <div class="flex items-center gap-2 flex-wrap">
-              <div class="flex items-center bg-slate-800/90 p-1 rounded-full border border-slate-700 shadow-inner">
-                <button id="btnViewCards-analytics" onclick="switchSectionView('analytics', 'cards')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition">
+              <div class="view-switcher-track">
+                <button id="btnViewCards-analytics" onclick="switchSectionView('analytics', 'cards')" class="view-switcher-btn">
                   <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
                   <span>Cards</span>
                 </button>
-                <button id="btnViewTable-analytics" onclick="switchSectionView('analytics', 'table')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm">
+                <button id="btnViewTable-analytics" onclick="switchSectionView('analytics', 'table')" class="view-switcher-btn is-active">
                   <i data-lucide="table" class="w-3.5 h-3.5"></i>
                   <span>Table</span>
                 </button>
@@ -1091,6 +1112,61 @@
         </div>
 
         <form id="storeSettingsForm" class="space-y-5">
+          <!-- 0. UI Theme & Color Palette Customization -->
+          <div class="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 class="text-sm font-semibold text-white flex items-center gap-2">
+                  <i data-lucide="palette" class="w-4 h-4 text-accent"></i>
+                  <span>UI Theme &amp; Color Palette Customization</span>
+                </h4>
+                <p id="webThemePreviewHint" class="text-[11px] text-slate-400 mt-0.5">Select Dark/Light mode or a palette below to preview live. Click Save &amp; Apply UI Customization to persist.</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" id="btnWebThemeRevert" onclick="revertWebThemePreview()" class="btn-secondary text-xs">Revert</button>
+                <button type="button" id="btnWebThemeSave" onclick="saveWebThemeSettings()" class="btn-primary text-xs">Save &amp; Apply UI Customization</button>
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <label class="form-label">Theme Mode (Light / Dark)</label>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" class="theme-mode-btn" data-web-mode="dark" onclick="previewWebTheme(null, 'dark')">Dark Mode</button>
+                <button type="button" class="theme-mode-btn" data-web-mode="light" onclick="previewWebTheme(null, 'light')">Light Mode</button>
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <label class="form-label">Accent Color Palette</label>
+              <div id="webPalettePickerGrid" class="theme-palette-grid">
+                <button type="button" class="theme-palette-option" data-web-palette="graphite" onclick="previewWebTheme('graphite', null)">
+                  <span class="theme-swatch-dot" data-swatch-palette="graphite" style="background:#E8A33D;"></span>
+                  <span>Graphite Amber</span>
+                </button>
+                <button type="button" class="theme-palette-option" data-web-palette="forest" onclick="previewWebTheme('forest', null)">
+                  <span class="theme-swatch-dot" data-swatch-palette="forest" style="background:#3E9B6E;"></span>
+                  <span>Forest</span>
+                </button>
+                <button type="button" class="theme-palette-option" data-web-palette="harbor-blue" onclick="previewWebTheme('harbor-blue', null)">
+                  <span class="theme-swatch-dot" data-swatch-palette="harbor-blue" style="background:#4C8DBE;"></span>
+                  <span>Harbor Blue</span>
+                </button>
+                <button type="button" class="theme-palette-option" data-web-palette="terracotta" onclick="previewWebTheme('terracotta', null)">
+                  <span class="theme-swatch-dot" data-swatch-palette="terracotta" style="background:#D5694A;"></span>
+                  <span>Terracotta</span>
+                </button>
+                <button type="button" class="theme-palette-option" data-web-palette="teal-signal" onclick="previewWebTheme('teal-signal', null)">
+                  <span class="theme-swatch-dot" data-swatch-palette="teal-signal" style="background:#2BB3A3;"></span>
+                  <span>Teal Signal</span>
+                </button>
+                <button type="button" class="theme-palette-option" data-web-palette="mono-ink" onclick="previewWebTheme('mono-ink', null)">
+                  <span class="theme-swatch-dot" data-swatch-palette="mono-ink" style="background:#E5E5E5;"></span>
+                  <span>Mono Ink</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <!-- 1. Store Identity -->
           <div class="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
             <h4 class="text-sm font-semibold text-white flex items-center gap-2">
@@ -1259,7 +1335,7 @@
               </div>
               <button id="btnRequestPosSync" type="button" onclick="requestImmediatePosSync()" class="btn-primary text-xs flex-shrink-0 flex items-center gap-2">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-                <span>⚡ Request Immediate POS Sync</span>
+                <span>Request Immediate POS Sync</span>
               </button>
             </div>
 
@@ -1279,7 +1355,7 @@
               </div>
 
               <div class="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-300 leading-relaxed">
-                🔒 <strong>Permanent Local History Protected:</strong> Your physical Windows POS terminal permanently retains 100% of all historical sales, inventory logs, and customer receipts in its local password-encrypted SQLite database. Pruning older cloud records safely frees up your Supabase cloud database quota.
+                <strong>Permanent Local History Protected:</strong> Your physical Windows POS terminal permanently retains 100% of all historical sales, inventory logs, and customer receipts in its local password-encrypted SQLite database. Pruning older cloud records safely frees up your Supabase cloud database quota.
               </div>
 
               <div class="flex flex-wrap items-center gap-3 pt-1">
@@ -1956,11 +2032,11 @@
 
       <div class="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
         <div class="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300">
-          <strong>⚡ Instructions:</strong> Log into <a href="https://supabase.com" target="_blank" class="underline font-bold text-white">supabase.com</a>, create a free project, click <strong>"SQL Editor"</strong> in the left sidebar, paste the code below, and click <strong>"Run"</strong>. That's all!
+          <strong>Instructions:</strong> Log into <a href="https://supabase.com" target="_blank" class="underline font-bold text-white">supabase.com</a>, create a free project, click <strong>"SQL Editor"</strong> in the left sidebar, paste the code below, and click <strong>"Run"</strong>. That's all!
         </div>
 
         <div class="relative">
-          <button onclick="copySqlScript()" id="btnCopySql" class="absolute top-3 right-3 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow transition">
+          <button onclick="copySqlScript()" id="btnCopySql" class="btn-primary absolute top-3 right-3 text-xs">
             <i data-lucide="copy" class="w-3.5 h-3.5"></i>
             <span id="copySqlText">Copy SQL</span>
           </button>
@@ -2044,12 +2120,12 @@
         </div>
 
         <div class="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
-          <button type="button" id="btnDeletePromo" onclick="deleteCurrentPromo()" class="hidden px-3 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-medium transition">
+          <button type="button" id="btnDeletePromo" onclick="deleteCurrentPromo()" class="hidden btn-danger text-xs">
             Delete Offer
           </button>
           <div class="flex items-center gap-2 ml-auto">
             <button type="button" onclick="closePromoModal()" class="btn-secondary text-xs">Cancel</button>
-            <button type="submit" class="btn-primary text-xs">Save Offer & Sync</button>
+            <button type="submit" class="btn-primary text-xs">Save Offer &amp; Sync</button>
           </div>
         </div>
       </form>
@@ -2057,6 +2133,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="app.js?v=7.1"></script>
+  <script src="app.js?v=7.3"></script>
 </body>
 </html>

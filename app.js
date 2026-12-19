@@ -9,8 +9,146 @@ const STORAGE_KEYS = {
   SALES: 'cloudpos_selling_logs',
   PROMOTIONS: 'cloudpos_seasonal_promotions',
   SETTINGS: 'cloudpos_store_settings',
-  OWNER: 'cloudpos_owner_profile'
+  OWNER: 'cloudpos_owner_profile',
+  THEME: 'cloudpos_theme_settings'
 };
+
+// ============================================================
+// System-Wide Theme Engine (6 Palettes x Dark/Light = 12 Variants)
+// Mirrors C# ThemeTokens / ThemeManager keys 1:1
+// ============================================================
+const WEB_THEME_PALETTES = {
+  'graphite':     { name: 'Graphite Amber', darkAccent: '#E8A33D', lightAccent: '#D18A1A', darkBg: '#161513', lightBg: '#F6F3EE' },
+  'forest':       { name: 'Forest',         darkAccent: '#3E9B6E', lightAccent: '#2F7E57', darkBg: '#101512', lightBg: '#F3F5F1' },
+  'harbor-blue':  { name: 'Harbor Blue',    darkAccent: '#4C8DBE', lightAccent: '#2A6A9A', darkBg: '#0F1418', lightBg: '#F2F5F7' },
+  'terracotta':   { name: 'Terracotta',     darkAccent: '#D5694A', lightAccent: '#B5533A', darkBg: '#181413', lightBg: '#F7F2EF' },
+  'teal-signal':  { name: 'Teal Signal',    darkAccent: '#2BB3A3', lightAccent: '#14786D', darkBg: '#0F1615', lightBg: '#F1F6F5' },
+  'mono-ink':     { name: 'Mono Ink',       darkAccent: '#E5E5E5', lightAccent: '#1A1A1A', darkBg: '#0D0D0D', lightBg: '#F5F5F4' }
+};
+
+function normalizeWebPalette(raw) {
+  const lower = String(raw || '').toLowerCase().trim();
+  const migration = {
+    'webmodern': 'graphite',
+    'web hub modern': 'graphite',
+    'web hub modern (violet & slate - default)': 'graphite',
+    'web hub modern (violet & slate)': 'graphite',
+    'purple': 'graphite',
+    'royal violet': 'graphite',
+    'sunset': 'graphite',
+    'sunset amber': 'graphite',
+    'slate': 'mono-ink',
+    'minimal slate': 'mono-ink',
+    'emerald': 'forest',
+    'emerald green': 'forest',
+    'ocean': 'harbor-blue',
+    'ocean azure': 'harbor-blue',
+    'graphite amber': 'graphite',
+    'harbor': 'harbor-blue',
+    'harbor blue': 'harbor-blue',
+    'teal': 'teal-signal',
+    'teal signal': 'teal-signal',
+    'mono': 'mono-ink',
+    'mono ink': 'mono-ink'
+  };
+  if (migration[lower]) return migration[lower];
+  return WEB_THEME_PALETTES[lower] ? lower : 'graphite';
+}
+
+function normalizeWebMode(raw) {
+  return String(raw || '').toLowerCase().trim() === 'light' ? 'light' : 'dark';
+}
+
+function loadSavedWebTheme() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.THEME);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const palette = normalizeWebPalette(parsed.palette || 'graphite');
+    const mode = normalizeWebMode(parsed.mode || 'dark');
+    if (parsed.palette !== palette || parsed.mode !== mode) {
+      localStorage.setItem(STORAGE_KEYS.THEME, JSON.stringify({ palette, mode }));
+    }
+    return { palette, mode };
+  } catch {
+    return { palette: 'graphite', mode: 'dark' };
+  }
+}
+
+let activeWebThemeState = loadSavedWebTheme();
+let hasUnsavedWebThemePreview = false;
+
+function getThemeCssVar(name, fallback) {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
+}
+
+function syncWebThemePickerUI() {
+  const { palette, mode } = activeWebThemeState;
+  document.querySelectorAll('[data-web-mode]').forEach(btn => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-web-mode') === mode);
+  });
+  document.querySelectorAll('[data-web-palette]').forEach(btn => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-web-palette') === palette);
+  });
+  document.querySelectorAll('[data-swatch-palette]').forEach(dot => {
+    const key = dot.getAttribute('data-swatch-palette');
+    const def = WEB_THEME_PALETTES[key];
+    if (def) dot.style.backgroundColor = mode === 'light' ? def.lightAccent : def.darkAccent;
+  });
+  const hint = document.getElementById('webThemePreviewHint');
+  if (hint) {
+    const saved = loadSavedWebTheme();
+    const defName = (WEB_THEME_PALETTES[palette] || WEB_THEME_PALETTES.graphite).name;
+    const modeLabel = mode === 'light' ? 'Light' : 'Dark';
+    hint.textContent = hasUnsavedWebThemePreview
+      ? `Previewing ${defName} (${modeLabel}) — unsaved. Click Save & Apply UI Customization to persist or Revert to cancel.`
+      : `Active saved theme: ${defName} (${modeLabel}).`;
+  }
+}
+
+function applyWebTheme(paletteKey, modeVal, persist = false) {
+  const palette = normalizeWebPalette(paletteKey || activeWebThemeState.palette);
+  const mode = normalizeWebMode(modeVal || activeWebThemeState.mode);
+  activeWebThemeState = { palette, mode };
+
+  document.documentElement.setAttribute('data-theme', palette);
+  document.documentElement.setAttribute('data-mode', mode);
+  document.documentElement.classList.toggle('dark', mode === 'dark');
+
+  const def = WEB_THEME_PALETTES[palette] || WEB_THEME_PALETTES.graphite;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', mode === 'light' ? def.lightBg : def.darkBg);
+
+  if (persist) {
+    localStorage.setItem(STORAGE_KEYS.THEME, JSON.stringify({ palette, mode }));
+    hasUnsavedWebThemePreview = false;
+  }
+
+  syncWebThemePickerUI();
+  if (typeof updateChartsTheme === 'function') updateChartsTheme();
+}
+
+function previewWebTheme(paletteKey, modeVal) {
+  const nextPalette = paletteKey ? normalizeWebPalette(paletteKey) : activeWebThemeState.palette;
+  const nextMode = modeVal ? normalizeWebMode(modeVal) : activeWebThemeState.mode;
+  const saved = loadSavedWebTheme();
+  hasUnsavedWebThemePreview = (nextPalette !== saved.palette || nextMode !== saved.mode);
+  applyWebTheme(nextPalette, nextMode, false);
+}
+
+function saveWebThemeSettings() {
+  applyWebTheme(activeWebThemeState.palette, activeWebThemeState.mode, true);
+  const def = WEB_THEME_PALETTES[activeWebThemeState.palette] || WEB_THEME_PALETTES.graphite;
+  if (typeof showLivePill === 'function') {
+    showLivePill(`Theme saved: ${def.name} (${activeWebThemeState.mode === 'light' ? 'Light' : 'Dark'})`);
+  }
+}
+
+function revertWebThemePreview() {
+  const saved = loadSavedWebTheme();
+  hasUnsavedWebThemePreview = false;
+  applyWebTheme(saved.palette, saved.mode, false);
+}
 
 // Initial Seed Data (Matching Windows App SUMITHURU ENTERPRISES)
 const DEFAULT_SETTINGS = {
@@ -1323,8 +1461,8 @@ function applySectionViewVisibility(section) {
   const btnCards = document.getElementById(cfg.btnCardsId);
   const btnTable = document.getElementById(cfg.btnTableId);
 
-  const activeCls = 'px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#18181B] text-white flex items-center gap-1.5 border border-slate-600 transition shadow-sm';
-  const idleCls = 'px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1.5 transition';
+  const activeCls = 'view-switcher-btn is-active';
+  const idleCls = 'view-switcher-btn';
 
   if (mode === 'cards') {
     if (gridEl) gridEl.classList.remove('hidden');
@@ -1442,6 +1580,8 @@ function initSmartStickyScroll() {
 // Initialization on DOM Load
 // ==========================================
 document.addEventListener('DOMContentLoaded', () => {
+  const savedTheme = loadSavedWebTheme();
+  applyWebTheme(savedTheme.palette, savedTheme.mode, false);
   lucide.createIcons();
   applyStoreSettingsToUI();
   applyOwnerProfileToUI();
@@ -1520,6 +1660,9 @@ function setupNavigation() {
 }
 
 function switchTab(tabId) {
+  if (tabId !== 'settings' && hasUnsavedWebThemePreview) {
+    revertWebThemePreview();
+  }
   state.activeTab = tabId;
 
   // Top navigation pill styling
@@ -1536,16 +1679,16 @@ function switchTab(tabId) {
   document.querySelectorAll('.nav-item').forEach(item => {
     const isCurrent = item.getAttribute('data-tab') === tabId;
     if (isCurrent) {
-      item.className = 'nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors bg-blue-600 text-white';
+      item.className = 'nav-item is-active flex items-center gap-3 px-3.5 py-2.5 text-xs font-bold transition-colors';
     } else {
-      item.className = 'nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors';
+      item.className = 'nav-item flex items-center gap-3 px-3.5 py-2.5 text-xs font-medium transition-colors';
     }
   });
 
   // Mobile bottom dock buttons
   document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
     const isCurrent = btn.getAttribute('data-tab') === tabId;
-    btn.className = `mobile-nav-btn flex flex-col items-center justify-center p-1.5 rounded-lg transition-colors ${isCurrent ? 'text-purple-400 font-bold' : 'text-slate-400'}`;
+    btn.className = `mobile-nav-btn flex flex-col items-center justify-center p-1.5 transition-colors ${isCurrent ? 'text-accent font-bold' : 'text-slate-400'}`;
   });
 
   // Show selected pane
@@ -1764,11 +1907,66 @@ function closeOwnerProfileModal() {
   closeAnimatedModal('ownerProfileModal');
 }
 
+function getChartPaletteColors() {
+  return [
+    getThemeCssVar('--accent', '#E8A33D'),
+    getThemeCssVar('--success', '#3FB27F'),
+    getThemeCssVar('--info', '#5AA9E6'),
+    getThemeCssVar('--warning', '#E0A030'),
+    getThemeCssVar('--danger', '#F06860'),
+    getThemeCssVar('--text-muted', '#A39C90')
+  ];
+}
+
+function updateChartsTheme() {
+  const accent = getThemeCssVar('--accent', '#E8A33D');
+  const accentHover = getThemeCssVar('--accent-hover', '#F0B65C');
+  const surface = getThemeCssVar('--surface', '#1F1D1A');
+  const border = getThemeCssVar('--border', '#38342F');
+  const muted = getThemeCssVar('--text-muted', '#A39C90');
+  const palColors = getChartPaletteColors();
+
+  if (hourlyChartInstance) {
+    const ds = hourlyChartInstance.data.datasets[0];
+    ds.borderColor = accent;
+    ds.backgroundColor = 'transparent';
+    ds.pointBackgroundColor = accentHover;
+    ds.pointBorderColor = surface;
+    hourlyChartInstance.options.scales.x.grid.color = border;
+    hourlyChartInstance.options.scales.x.ticks.color = muted;
+    hourlyChartInstance.options.scales.y.grid.color = border;
+    hourlyChartInstance.options.scales.y.ticks.color = muted;
+    hourlyChartInstance.update('none');
+  }
+  if (categoryPieChartInstance) {
+    const hasSales = categoryPieChartInstance.data.labels?.[0] !== 'No Sales Yet';
+    categoryPieChartInstance.data.datasets[0].backgroundColor = hasSales ? palColors : [border];
+    categoryPieChartInstance.options.plugins.legend.labels.color = muted;
+    categoryPieChartInstance.update('none');
+  }
+  if (paymentPieChartInstance) {
+    paymentPieChartInstance.data.datasets[0].backgroundColor = [
+      getThemeCssVar('--success', '#3FB27F'),
+      accent,
+      getThemeCssVar('--info', '#5AA9E6')
+    ];
+    paymentPieChartInstance.options.plugins.legend.labels.color = muted;
+    paymentPieChartInstance.update('none');
+  }
+}
+
 // Charts Initialization
 function initCharts() {
   if (typeof Chart !== 'undefined') {
     Chart.defaults.font.family = "'Raleway', sans-serif";
   }
+  const accent = getThemeCssVar('--accent', '#E8A33D');
+  const accentHover = getThemeCssVar('--accent-hover', '#F0B65C');
+  const surface = getThemeCssVar('--surface', '#1F1D1A');
+  const border = getThemeCssVar('--border', '#38342F');
+  const muted = getThemeCssVar('--text-muted', '#A39C90');
+  const palColors = getChartPaletteColors();
+
   const hourlyCtx = document.getElementById('hourlySalesChart')?.getContext('2d');
   if (hourlyCtx) {
     hourlyChartInstance = new Chart(hourlyCtx, {
@@ -1778,13 +1976,13 @@ function initCharts() {
         datasets: [{
           label: 'Sales (LKR)',
           data: [18500, 36200, 68400, 92100, 134000, 168000, 184520],
-          borderColor: '#6366f1',
-          backgroundColor: 'rgba(99, 102, 241, 0.12)',
-          fill: true,
-          tension: 0.35,
-          borderWidth: 3,
-          pointBackgroundColor: '#818cf8',
-          pointBorderColor: '#fff',
+          borderColor: accent,
+          backgroundColor: 'transparent',
+          fill: false,
+          tension: 0.3,
+          borderWidth: 2.5,
+          pointBackgroundColor: accentHover,
+          pointBorderColor: surface,
           pointRadius: 4,
           pointHoverRadius: 6
         }]
@@ -1802,13 +2000,13 @@ function initCharts() {
         },
         scales: {
           x: {
-            grid: { color: 'rgba(255, 255, 255, 0.05)' },
-            ticks: { color: '#94a3b8', font: { size: 11 } }
+            grid: { color: border },
+            ticks: { color: muted, font: { size: 11 } }
           },
           y: {
-            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+            grid: { color: border },
             ticks: {
-              color: '#94a3b8',
+              color: muted,
               font: { size: 11 },
               callback: (v) => 'Rs. ' + (v / 1000) + 'k'
             }
@@ -1826,7 +2024,7 @@ function initCharts() {
         labels: ['Dairy', 'Beverages', 'Snacks', 'Grains', 'Personal Care'],
         datasets: [{
           data: [32, 24, 18, 16, 10],
-          backgroundColor: ['#6366f1', '#10b981', '#f59e0b', '#06b6d4', '#ec4899'],
+          backgroundColor: palColors.slice(0, 5),
           borderWidth: 0
         }]
       },
@@ -1836,7 +2034,7 @@ function initCharts() {
         plugins: {
           legend: {
             position: 'right',
-            labels: { color: '#cbd5e1', font: { size: 12 }, padding: 14 }
+            labels: { color: muted, font: { size: 12 }, padding: 14 }
           }
         },
         cutout: '68%'
@@ -1852,7 +2050,7 @@ function initCharts() {
         labels: ['Cash Drawer', 'Visa / Master Card', 'LankaQR'],
         datasets: [{
           data: [61, 28, 11],
-          backgroundColor: ['#10b981', '#6366f1', '#8b5cf6'],
+          backgroundColor: [getThemeCssVar('--success', '#3FB27F'), accent, getThemeCssVar('--info', '#5AA9E6')],
           borderWidth: 0
         }]
       },
@@ -1862,7 +2060,7 @@ function initCharts() {
         plugins: {
           legend: {
             position: 'right',
-            labels: { color: '#cbd5e1', font: { size: 12 }, padding: 14 }
+            labels: { color: muted, font: { size: 12 }, padding: 14 }
           }
         },
         cutout: '68%'
@@ -1925,11 +2123,11 @@ function updateChartsFromState() {
       if (rest > 0) top.push(['Other', rest]);
       categoryPieChartInstance.data.labels = top.map(x => x[0]);
       categoryPieChartInstance.data.datasets[0].data = top.map(x => Math.round(x[1] * 100) / 100);
-      categoryPieChartInstance.data.datasets[0].backgroundColor = ['#6366f1', '#10b981', '#f59e0b', '#06b6d4', '#ec4899', '#8b5cf6'];
+      categoryPieChartInstance.data.datasets[0].backgroundColor = getChartPaletteColors();
     } else {
       categoryPieChartInstance.data.labels = ['No Sales Yet'];
       categoryPieChartInstance.data.datasets[0].data = [0];
-      categoryPieChartInstance.data.datasets[0].backgroundColor = ['#334155'];
+      categoryPieChartInstance.data.datasets[0].backgroundColor = [getThemeCssVar('--border', '#38342F')];
     }
     categoryPieChartInstance.update('none');
   }
@@ -1954,7 +2152,11 @@ function updateChartsFromState() {
         Math.round(cardTotal * 100) / 100,
         Math.round(qrTotal * 100) / 100
       ];
-      paymentPieChartInstance.data.datasets[0].backgroundColor = ['#10b981', '#6366f1', '#8b5cf6'];
+      paymentPieChartInstance.data.datasets[0].backgroundColor = [
+        getThemeCssVar('--success', '#3FB27F'),
+        getThemeCssVar('--accent', '#E8A33D'),
+        getThemeCssVar('--info', '#5AA9E6')
+      ];
     } else {
       paymentPieChartInstance.data.labels = ['Cash Drawer', 'Visa / Master Card', 'LankaQR / Digital'];
       paymentPieChartInstance.data.datasets[0].data = [0, 0, 0];
@@ -2423,7 +2625,7 @@ function renderInventoryTable() {
 
     return `
       <tr>
-        <td class="font-mono text-xs text-purple-400 font-bold w-36">
+        <td class="font-mono text-xs text-accent font-bold w-36">
           <div class="flex items-center gap-2">
             <span>${p.sku}</span>
             <button onclick="copyToClipboard('${p.sku}')" class="text-slate-500 hover:text-slate-200" title="Copy Barcode">
@@ -2522,9 +2724,9 @@ function renderInventoryCards(prefilteredList) {
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="badge-pill-neutral font-semibold">${p.category || 'Grocery'}</span>
             ${activePromo ? `<span class="badge-pill-warning font-bold">${activePromo.badge}</span>` : ''}
-            <span class="text-[11px] font-mono font-medium text-slate-300 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded-md flex items-center gap-1">
+            <span class="text-[11px] font-mono font-medium text-[var(--text)] bg-[var(--surface-raised)] border border-[var(--border)] px-2 py-0.5 rounded-[var(--radius-control)] flex items-center gap-1">
               <span>${p.sku}</span>
-              <button onclick="copyToClipboard('${p.sku}')" class="hover:text-purple-400" title="Copy Barcode"><i data-lucide="copy" class="w-3 h-3"></i></button>
+              <button onclick="copyToClipboard('${p.sku}')" class="hover:text-[var(--accent)]" title="Copy Barcode"><i data-lucide="copy" class="w-3 h-3"></i></button>
             </span>
           </div>
           <button onclick="openProductEditModal('${p.sku}')" class="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition" title="Edit Product">
@@ -2555,7 +2757,7 @@ function renderInventoryCards(prefilteredList) {
         </div>
 
         <!-- Bottom: Stock Status & Action -->
-        <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between">
+        <div class="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
           <div>
             ${isOutOfStock ? `
               <span class="badge-pill-danger flex items-center gap-1 font-bold">
@@ -3217,7 +3419,7 @@ function renderPromotionsView() {
     return `
       <div class="card-modern p-5 flex flex-col justify-between space-y-4 hover:border-slate-700 transition">
         <div class="flex items-start justify-between gap-2">
-          <span class="text-[11px] font-mono text-slate-400 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded">${pr.code}</span>
+          <span class="text-[11px] font-mono text-[var(--text-muted)] bg-[var(--surface-raised)] border border-[var(--border)] px-2 py-0.5 rounded-[var(--radius-control)]">${pr.code}</span>
           <span class="${st.badgeClass} font-bold">${st.label}</span>
         </div>
 
@@ -3876,7 +4078,7 @@ function renderItemAnalyticsTable() {
         <div class="flex items-start justify-between gap-2">
           <div>
             <span class="badge-pill-neutral">${item.product.category}</span>
-            <p class="font-mono text-[11px] text-purple-400 font-semibold mt-1">${item.product.sku}</p>
+            <p class="font-mono text-[11px] text-accent font-semibold mt-1">${item.product.sku}</p>
           </div>
           <span class="badge-pill-success font-bold">${item.margin}% Margin</span>
         </div>
@@ -4520,10 +4722,10 @@ function renderToastCard(notif) {
     iconColor = 'text-sky-400';
     badgeBg = 'bg-sky-500/15 text-sky-400 border-sky-500/30';
   } else if (notif.type === 'terminal') {
-    accentBorder = 'border-purple-500/40';
+    accentBorder = 'border-[var(--accent)]';
     iconName = 'monitor';
-    iconColor = 'text-purple-400';
-    badgeBg = 'bg-purple-500/15 text-purple-400 border-purple-500/30';
+    iconColor = 'text-accent';
+    badgeBg = 'bg-[var(--surface-raised)] text-accent border-[var(--border)]';
   } else if (notif.type === 'settings') {
     accentBorder = 'border-amber-500/40';
     iconName = 'sliders';
@@ -4532,7 +4734,7 @@ function renderToastCard(notif) {
   }
 
   const toast = document.createElement('div');
-  toast.className = `toast-item pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border ${accentBorder} bg-slate-900/95 backdrop-blur-md shadow-2xl shadow-black/50 transition-all duration-300 transform translate-x-4 opacity-0 cursor-pointer hover:border-slate-500`;
+  toast.className = `toast-item pointer-events-auto flex items-start gap-3 p-3.5 rounded-[var(--radius-dialog)] border ${accentBorder} bg-[var(--surface)] transition-all duration-300 transform translate-x-4 opacity-0 cursor-pointer`;
   toast.onclick = () => handleNotificationClick(notif.id, notif.type, notif.refId, encodeURIComponent(notif.title), encodeURIComponent(notif.message));
 
   toast.innerHTML = `
@@ -4597,7 +4799,7 @@ function renderNotificationList() {
     let iconColor = 'text-blue-400';
     if (n.type === 'sale') { icon = 'receipt'; iconColor = 'text-emerald-400'; }
     else if (n.type === 'inventory') { icon = 'package'; iconColor = 'text-sky-400'; }
-    else if (n.type === 'terminal') { icon = 'monitor'; iconColor = 'text-purple-400'; }
+    else if (n.type === 'terminal') { icon = 'monitor'; iconColor = 'text-accent'; }
     else if (n.type === 'settings') { icon = 'sliders'; iconColor = 'text-amber-400'; }
 
     return `
