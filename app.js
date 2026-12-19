@@ -7,13 +7,14 @@ const STORAGE_KEYS = {
   PRODUCTS: 'cloudpos_inventory_products',
   PURCHASES: 'cloudpos_buying_logs',
   SALES: 'cloudpos_selling_logs',
+  PROMOTIONS: 'cloudpos_seasonal_promotions',
   SETTINGS: 'cloudpos_store_settings',
   OWNER: 'cloudpos_owner_profile'
 };
 
-// Initial Seed Data (Matching Windows App SUMITHURU ENTERPRICES)
+// Initial Seed Data (Matching Windows App SUMITHURU ENTERPRISES)
 const DEFAULT_SETTINGS = {
-  storeName: "SUMITHURU ENTERPRICES",
+  storeName: "SUMITHURU ENTERPRISES",
   address: "No. 42, Galle Road, Colombo 03, Sri Lanka",
   phone: "+94 11 234 5678",
   email: "support@sumithuru.lk",
@@ -25,7 +26,7 @@ const DEFAULT_SETTINGS = {
   receiptHeaderAlign: "Center",
   receiptShowTaxId: true,
   receiptShowAuthBarcode: true,
-  receiptFooter: "Thank you for shopping at Sumithuru Enterprices! Please retain this receipt for returns/exchanges within 7 days.",
+  receiptFooter: "Thank you for shopping at Sumithuru Enterprises! Please retain this receipt for returns/exchanges within 7 days.",
   presetDiscounts: "5, 10, 15, 20",
   supabaseUrl: "",
   supabaseAnonKey: ""
@@ -60,6 +61,17 @@ function saveStoredItem(key, val) {
   try {
     localStorage.setItem(key, JSON.stringify(val));
   } catch (e) {
+    // Handle localStorage quota exhaustion cleanly when purchase logs contain inline Base64 bill photos
+    if (key === STORAGE_KEYS.PURCHASES && Array.isArray(val)) {
+      try {
+        const trimmed = val.map(p => ({
+          ...p,
+          photoData: (p.photoData && String(p.photoData).startsWith('data:')) ? null : p.photoData
+        }));
+        localStorage.setItem(key, JSON.stringify(trimmed));
+        return;
+      } catch (_) {}
+    }
     console.warn(`Could not save ${key} to storage:`, e);
   }
 }
@@ -90,6 +102,7 @@ const state = {
   products: loadStoredItem(STORAGE_KEYS.PRODUCTS, DEFAULT_PRODUCTS),
   purchases: loadStoredItem(STORAGE_KEYS.PURCHASES, DEFAULT_PURCHASES),
   sales: loadStoredItem(STORAGE_KEYS.SALES, DEFAULT_SALES),
+  promotions: loadStoredItem(STORAGE_KEYS.PROMOTIONS, []),
   settings: loadStoredItem(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS),
   owner: loadStoredItem(STORAGE_KEYS.OWNER, DEFAULT_OWNER),
 
@@ -129,6 +142,10 @@ const state = {
     if (rawPurch && rawPurch.includes('Dilmah Plantation Ceylon')) {
       localStorage.removeItem(STORAGE_KEYS.PURCHASES);
       state.purchases = [];
+    }
+    if (state.settings?.storeName === 'SUMITHURU ENTERPRICES') {
+      state.settings.storeName = 'SUMITHURU ENTERPRISES';
+      saveStoredItem(STORAGE_KEYS.SETTINGS, state.settings);
     }
   } catch (e) {}
 })();
@@ -276,6 +293,7 @@ CREATE TABLE IF NOT EXISTS public.items (
 
 CREATE INDEX IF NOT EXISTS idx_items_sku ON public.items(sku);
 CREATE INDEX IF NOT EXISTS idx_items_category ON public.items(category);
+CREATE INDEX IF NOT EXISTS idx_items_updated_at ON public.items(updated_at);
 
 -- 2. Create Transactions (Sales & Wholesale Buying Bills)
 CREATE TABLE IF NOT EXISTS public.transactions (
@@ -304,6 +322,7 @@ CREATE TABLE IF NOT EXISTS public.transactions (
 
 CREATE INDEX IF NOT EXISTS idx_transactions_tx_num ON public.transactions(transaction_number);
 CREATE INDEX IF NOT EXISTS idx_transactions_type ON public.transactions(type);
+CREATE INDEX IF NOT EXISTS idx_transactions_date ON public.transactions(date);
 
 -- 3. Create POS Terminals
 CREATE TABLE IF NOT EXISTS public.terminals (
@@ -323,7 +342,7 @@ ALTER TABLE public.terminals ADD COLUMN IF NOT EXISTS pending_command TEXT DEFAU
 -- 3b. Create Store & Receipt Settings
 CREATE TABLE IF NOT EXISTS public.store_settings (
     id INTEGER PRIMARY KEY DEFAULT 1,
-    store_name TEXT NOT NULL DEFAULT 'SUMITHURU ENTERPRICES',
+    store_name TEXT NOT NULL DEFAULT 'SUMITHURU ENTERPRISES',
     address TEXT DEFAULT '',
     phone TEXT DEFAULT '',
     email TEXT DEFAULT '',
@@ -336,23 +355,89 @@ CREATE TABLE IF NOT EXISTS public.store_settings (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS id INTEGER DEFAULT 1;
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS store_name TEXT DEFAULT 'SUMITHURU ENTERPRISES';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS address TEXT DEFAULT '';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS tax_id TEXT DEFAULT '';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS receipt_paper_width TEXT DEFAULT '80mm';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS receipt_border_style TEXT DEFAULT 'Dashed';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS receipt_header_align TEXT DEFAULT 'Center';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS receipt_font_family TEXT DEFAULT 'Consolas';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS receipt_footer TEXT DEFAULT '';
+ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+-- Atomic stock adjustment RPC (prevents concurrent restock/sale overwrite races)
+CREATE OR REPLACE FUNCTION public.adjust_item_stock(
+    p_sku TEXT,
+    p_delta INTEGER,
+    p_purchase_cost NUMERIC DEFAULT NULL,
+    p_resale_price NUMERIC DEFAULT NULL
+)
+RETURNS public.items
+LANGUAGE plpgsql
+SECURITY INVOKER
+AS $$
+DECLARE
+    updated_row public.items;
+BEGIN
+    UPDATE public.items
+    SET
+        quantity = GREATEST(0, quantity + p_delta),
+        purchase_cost = COALESCE(p_purchase_cost, purchase_cost),
+        target_resale_price = COALESCE(p_resale_price, target_resale_price),
+        status = CASE
+            WHEN GREATEST(0, quantity + p_delta) <= 0 THEN 5
+            WHEN GREATEST(0, quantity + p_delta) <= min_stock_alert THEN 4
+            ELSE 0
+        END,
+        updated_at = NOW()
+    WHERE LOWER(TRIM(sku)) = LOWER(TRIM(p_sku))
+    RETURNING * INTO updated_row;
+
+    RETURN updated_row;
+END;
+$$;
+
+-- 3d. Seasonal Item & Category Promotions
+CREATE TABLE IF NOT EXISTS public.promotions (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    scope_type TEXT NOT NULL DEFAULT 'SKU',
+    target_values TEXT NOT NULL DEFAULT '',
+    discount_type TEXT NOT NULL DEFAULT 'PERCENT',
+    discount_value NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+    start_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    end_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_promotions_code ON public.promotions(code);
+CREATE INDEX IF NOT EXISTS idx_promotions_active_dates ON public.promotions(is_active, start_date, end_date);
+
 -- 4. Enable Row Level Security & Policies
 ALTER TABLE public.items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.terminals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.store_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.promotions ENABLE ROW LEVEL SECURITY;
 
 DO $$ BEGIN
     DROP POLICY IF EXISTS "Anon full access items" ON public.items;
     DROP POLICY IF EXISTS "Anon full access transactions" ON public.transactions;
     DROP POLICY IF EXISTS "Anon full access terminals" ON public.terminals;
     DROP POLICY IF EXISTS "Anon full access store_settings" ON public.store_settings;
+    DROP POLICY IF EXISTS "Anon full access promotions" ON public.promotions;
 END $$;
 
 CREATE POLICY "Anon full access items" ON public.items FOR ALL TO anon USING (true) WITH CHECK (true);
 CREATE POLICY "Anon full access transactions" ON public.transactions FOR ALL TO anon USING (true) WITH CHECK (true);
 CREATE POLICY "Anon full access terminals" ON public.terminals FOR ALL TO anon USING (true) WITH CHECK (true);
 CREATE POLICY "Anon full access store_settings" ON public.store_settings FOR ALL TO anon USING (true) WITH CHECK (true);
+CREATE POLICY "Anon full access promotions" ON public.promotions FOR ALL TO anon USING (true) WITH CHECK (true);
 
 -- 5. Enable Realtime Publications
 DO $$ BEGIN
@@ -368,7 +453,25 @@ DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND tablename = 'store_settings') THEN
         ALTER PUBLICATION supabase_realtime ADD TABLE public.store_settings;
     END IF;
-END $$;`;
+    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND tablename = 'promotions') THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.promotions;
+    END IF;
+END $$;
+
+-- 6. Storage Bucket for Wholesale Bill Photos
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('bill-receipts', 'bill-receipts', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DO $$ BEGIN
+    DROP POLICY IF EXISTS "Public Access Bill Receipts" ON storage.objects;
+    DROP POLICY IF EXISTS "Anon Upload Bill Receipts" ON storage.objects;
+    DROP POLICY IF EXISTS "Anon Update Bill Receipts" ON storage.objects;
+END $$;
+
+CREATE POLICY "Public Access Bill Receipts" ON storage.objects FOR SELECT TO anon USING (bucket_id = 'bill-receipts');
+CREATE POLICY "Anon Upload Bill Receipts" ON storage.objects FOR INSERT TO anon WITH CHECK (bucket_id = 'bill-receipts');
+CREATE POLICY "Anon Update Bill Receipts" ON storage.objects FOR UPDATE TO anon USING (bucket_id = 'bill-receipts');`;
 
 function normalizeSupabaseUrl(rawUrl) {
   if (!rawUrl) return '';
@@ -451,37 +554,51 @@ function parseCloudTransaction(tx) {
   } catch(e) {}
 
   let totalCogs = 0;
+  let itemPromoDisc = 0;
+  let grossSubtotal = 0;
   const items = (Array.isArray(lineItems) && lineItems.length > 0) ? lineItems.map(li => {
     const sku = String(li.Sku || li.sku || '');
     const name = String(li.Title || li.name || tx.item_title || 'Grocery Item');
     const qty = parseFloat(li.Quantity || li.quantity || 1) || 1;
     const price = parseFloat(li.UnitPrice || li.price || 0) || 0;
+    const lineDisc = Math.max(0, parseFloat(li.Discount || li.discount || 0) || 0);
+    const promoName = String(li.PromoName || li.promoName || '');
     let cost = parseFloat(li.UnitCost || li.unitCost || 0) || 0;
     if (cost <= 0) {
       const cat = findCatalogProduct(sku, name);
       if (cat) cost = parseFloat(cat.costPrice) || 0;
     }
+    grossSubtotal += (price * qty);
+    itemPromoDisc += lineDisc;
     totalCogs += (cost * qty);
     return {
       sku,
       name,
       qty,
       price,
+      discount: lineDisc,
+      promoName,
       cost
     };
   }) : (() => {
     const sku = String(tx.item_sku || '');
     const name = String(tx.item_title || 'Grocery Item');
     const cat = findCatalogProduct(sku, name);
-    const qty = parseFloat(tx.quantity) || 1;
+    const meta = `${tx.notes || ''} ${tx.item_title || ''}`;
+    const qMatch = meta.match(/(?:Qty:\s*\+?|\+)(\d+)/i);
+    const qty = qMatch ? (parseInt(qMatch[1], 10) || 1) : 1;
     const totalVal = parseFloat(tx.total_amount) || 0;
+    const netVal = Math.max(0, totalVal - (parseFloat(tx.tax) || 0));
     const cost = cat ? (parseFloat(cat.costPrice) || 0) : 0;
+    grossSubtotal = parseFloat(tx.amount) || totalVal;
     totalCogs += (cost * qty);
     return [{
       sku,
       name,
       qty,
-      price: qty > 0 ? (totalVal / qty) : totalVal,
+      price: qty > 0 ? (netVal / qty) : netVal,
+      discount: 0,
+      promoName: '',
       cost
     }];
   })();
@@ -490,6 +607,7 @@ function parseCloudTransaction(tx) {
   const tax = parseFloat(tx.tax) || 0;
   const subtotal = parseFloat(tx.amount) || total;
   const discount = parseFloat(tx.discount) || 0;
+  const totalDiscounted = itemPromoDisc + discount;
   const netSalesExclTax = Math.max(0, total - tax);
   const profit = Math.max(0, netSalesExclTax - totalCogs);
 
@@ -518,8 +636,11 @@ function parseCloudTransaction(tx) {
     cashier: cashierName,
     customer: String(tx.contact_name || 'Walk-in Customer'),
     paymentMethod: String(tx.payment_method || 'Cash'),
+    grossSubtotal: grossSubtotal,
     subtotal: subtotal,
+    itemPromoDisc: itemPromoDisc,
     discount: discount,
+    totalDiscounted: totalDiscounted,
     tax: tax,
     total: total,
     cogs: totalCogs,
@@ -598,17 +719,26 @@ function recalculateMetrics() {
   updateTerminalStatsFromSales();
 }
 
+async function fetchInitialCloudData() {
+  return await fetchCloudData();
+}
+
 async function fetchCloudData() {
   if (!supabaseClient) return;
 
   try {
-    // 1. Fetch Products from Supabase
+    // 1. Fetch Products from Supabase (always reflect authoritative cloud state, even if 0 items remain)
     const { data: cloudItems, error: itemsErr } = await supabaseClient
       .from('items')
       .select('*')
       .order('title', { ascending: true });
 
-    if (!itemsErr && cloudItems && cloudItems.length > 0) {
+    if (!itemsErr && Array.isArray(cloudItems)) {
+      cloudItems.forEach(ci => {
+        if (ci.updated_at && (!_lastCloudItemUpdatedAtIso || ci.updated_at > _lastCloudItemUpdatedAtIso)) {
+          _lastCloudItemUpdatedAtIso = ci.updated_at;
+        }
+      });
       state.products = cloudItems.map(ci => ({
         sku: ci.sku,
         name: ci.title,
@@ -628,39 +758,27 @@ async function fetchCloudData() {
       .from('transactions')
       .select('*')
       .order('id', { ascending: false })
-      .limit(300);
+      .limit(1000);
 
-    if (!txsErr && cloudTxs && cloudTxs.length > 0) {
+    if (!txsErr && Array.isArray(cloudTxs)) {
       const sales = [];
       const purchases = [];
 
       cloudTxs.forEach(tx => {
+        if (tx.id && Number(tx.id) > _lastSeenCloudTxId) {
+          _lastSeenCloudTxId = Number(tx.id);
+        }
         if (tx.type === 'SALE') {
           sales.push(parseCloudTransaction(tx));
         } else if (tx.type === 'PURCHASE') {
-          purchases.push({
-            id: 'purch-' + tx.id,
-            date: tx.date ? tx.date.slice(0, 16).replace('T', ' ') : new Date().toISOString().slice(0, 16).replace('T', ' '),
-            invoiceNum: tx.transaction_number,
-            supplier: tx.contact_name || 'Distributor',
-            itemSku: tx.item_sku || '',
-            itemName: tx.item_title || 'Stock Delivery',
-            quantity: 1,
-            unitCost: parseFloat(tx.total_amount) || 0,
-            totalCost: parseFloat(tx.total_amount) || 0,
-            photoData: tx.proof_image_path || null
-          });
+          purchases.push(parseCloudPurchaseRow(tx));
         }
       });
 
-      if (sales.length > 0) {
-        state.sales = sales;
-        saveStoredItem(STORAGE_KEYS.SALES, state.sales);
-      }
-      if (purchases.length > 0) {
-        state.purchases = purchases;
-        saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
-      }
+      state.sales = sales;
+      saveStoredItem(STORAGE_KEYS.SALES, state.sales);
+      state.purchases = purchases;
+      saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
     }
 
     // 3. Fetch Terminals
@@ -702,11 +820,76 @@ async function fetchCloudData() {
       }
     }
 
+    // 3b. Fetch Seasonal Promotions (graceful if table doesn't exist on older DBs)
+    try {
+      const { data: cloudPromos, error: promoErr } = await supabaseClient
+        .from('promotions')
+        .select('*')
+        .order('id', { ascending: false });
+
+      if (!promoErr && Array.isArray(cloudPromos)) {
+        state.promotions = cloudPromos.map(pr => ({
+          code: pr.code,
+          name: pr.name,
+          scopeType: pr.scope_type || 'SKU',
+          targetValues: pr.target_values || '',
+          discountType: pr.discount_type || 'PERCENT',
+          discountValue: parseFloat(pr.discount_value) || 0,
+          startDate: pr.start_date || getLocalDateStr(new Date()),
+          endDate: pr.end_date || getLocalDateStr(new Date()),
+          isActive: pr.is_active !== false,
+          updatedAt: pr.updated_at || new Date().toISOString()
+        }));
+        saveStoredItem(STORAGE_KEYS.PROMOTIONS, state.promotions);
+      }
+    } catch (_) {}
+
     recalculateMetrics();
     renderAllViews();
   } catch (err) {
     console.warn("Could not fetch cloud data:", err);
   }
+}
+
+let _lastSeenCloudTxId = 0;
+let _lastCloudItemUpdatedAtIso = null;
+
+function parseCloudPurchaseRow(tx) {
+  let pQty = 1;
+  let pUnitCost = parseFloat(tx.total_amount) || 0;
+  let pSku = tx.item_sku || '';
+  let pName = tx.item_title || 'Stock Delivery';
+  try {
+    const li = JSON.parse(tx.line_items_json || '[]');
+    if (Array.isArray(li) && li.length > 0) {
+      pQty = parseFloat(li[0].Quantity || li[0].quantity || 1) || 1;
+      const uc = parseFloat(li[0].UnitCost || li[0].unitCost || li[0].UnitPrice || li[0].price || 0);
+      if (uc > 0) pUnitCost = uc;
+      else if (pQty > 0) pUnitCost = (parseFloat(tx.total_amount) || 0) / pQty;
+      if (li[0].Sku || li[0].sku) pSku = li[0].Sku || li[0].sku;
+      if (li[0].Title || li[0].name) pName = li[0].Title || li[0].name;
+    }
+  } catch (e) {}
+  if (pQty === 1 && tx.notes) {
+    const m = String(tx.notes).match(/\+(\d+)/);
+    if (m) {
+      pQty = parseInt(m[1], 10) || 1;
+      if (pQty > 0) pUnitCost = (parseFloat(tx.total_amount) || 0) / pQty;
+    }
+  }
+  const dt = tx.date ? new Date(tx.date) : new Date();
+  return {
+    id: 'purch-' + tx.id,
+    date: getLocalDateStr(dt) + ' ' + dt.toTimeString().slice(0, 5),
+    invoiceNum: tx.transaction_number,
+    supplier: tx.contact_name || 'Distributor',
+    itemSku: pSku,
+    itemName: pName,
+    quantity: pQty,
+    unitCost: pUnitCost,
+    totalCost: parseFloat(tx.total_amount) || 0,
+    photoData: tx.proof_image_path || null
+  };
 }
 
 function setupSupabaseRealtime() {
@@ -723,19 +906,29 @@ function setupSupabaseRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, (payload) => {
       handleIncomingItemUpdate(payload.new);
     })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'promotions' }, () => {
+      fetchCloudData();
+    })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'terminals' }, (payload) => {
       handleIncomingTerminalUpdate(payload.new);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, () => {
+      showWebNotification('Store & Receipt Settings Synced', 'Receipt or store configuration was updated in cloud.', 'settings');
     })
     .subscribe();
 }
 
 function handleIncomingTransaction(row) {
   if (!row) return;
+  if (row.id && Number(row.id) > _lastSeenCloudTxId) {
+    _lastSeenCloudTxId = Number(row.id);
+  }
 
   if (row.type === 'SALE') {
     const newSale = parseCloudTransaction(row);
 
-    if (!state.sales.some(s => s.invoiceNum === newSale.invoiceNum)) {
+    const alreadyHave = state.sales.some(s => s.invoiceNum === newSale.invoiceNum);
+    if (!alreadyHave) {
       state.sales.unshift(newSale);
       saveStoredItem(STORAGE_KEYS.SALES, state.sales);
 
@@ -750,32 +943,84 @@ function handleIncomingTransaction(row) {
       if (stockChanged) {
         saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
       }
+
+      showLivePill(`⚡ New Sale: ${newSale.terminal} — ${formatCurrency(newSale.total)}`);
+      const itemCount = newSale.items.length;
+      showWebNotification(
+        'Counter Sale Completed',
+        `${newSale.terminal}: ${formatCurrency(newSale.total)} (${itemCount} item${itemCount === 1 ? '' : 's'}) [${newSale.invoiceNum}]`,
+        'sale',
+        newSale.invoiceNum
+      );
+
+      recalculateMetrics();
+      renderAllViews();
     }
+  } else if (row.type === 'PURCHASE') {
+    const newPurch = parseCloudPurchaseRow(row);
+    const alreadyHave = state.purchases.some(p => p.invoiceNum === newPurch.invoiceNum);
+    if (!alreadyHave) {
+      state.purchases.unshift(newPurch);
+      saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
 
-    showLivePill(`⚡ New Sale: ${newSale.terminal} — ${formatCurrency(newSale.total)}`);
-    const itemCount = newSale.items.length;
-    showWebNotification(
-      'Counter Sale Completed',
-      `${newSale.terminal}: ${formatCurrency(newSale.total)} (${itemCount} item${itemCount === 1 ? '' : 's'})`,
-      'sale'
-    );
+      const cat = findCatalogProduct(newPurch.itemSku, newPurch.itemName);
+      const src = row.synced_by && row.synced_by !== 'WEB-ADMIN' ? `Counter (${row.synced_by})` : 'Cloud Hub';
+      showLivePill(`📦 Restock (${src}): +${newPurch.quantity} ${newPurch.itemName}`);
+      showWebNotification(
+        `Inward Restock Synced (${src})`,
+        `+${newPurch.quantity} ${newPurch.itemName} from ${newPurch.supplier} (${formatCurrency(newPurch.totalCost)}) [${newPurch.invoiceNum}]`,
+        'inventory',
+        newPurch.itemSku
+      );
 
-    recalculateMetrics();
-    renderAllViews();
+      if (cat && row.synced_by !== 'WEB-ADMIN') {
+        fetchCloudData().then(() => { recalculateMetrics(); renderAllViews(); }).catch(() => {});
+      } else {
+        recalculateMetrics();
+        renderAllViews();
+      }
+    }
   }
 }
 
 function handleIncomingItemUpdate(row) {
   if (!row || !row.sku) return;
-  const existing = state.products.find(p => p.sku === row.sku);
+  if (row.updated_at && (!_lastCloudItemUpdatedAtIso || row.updated_at > _lastCloudItemUpdatedAtIso)) {
+    _lastCloudItemUpdatedAtIso = row.updated_at;
+  }
+
+  const existing = state.products.find(p => String(p.sku || '').trim().toLowerCase() === String(row.sku || '').trim().toLowerCase());
   const title = row.title || (existing ? existing.name : row.sku);
   const newPrice = parseFloat(row.target_resale_price) || 0;
-  const newStock = row.quantity !== undefined ? row.quantity : (existing ? existing.stock : 0);
+  const newCost = parseFloat(row.purchase_cost) || 0;
+  const newStock = row.quantity !== undefined ? Number(row.quantity) : (existing ? Number(existing.stock) : 0);
+  const minAlert = row.min_stock_alert !== undefined ? Number(row.min_stock_alert) : (existing ? Number(existing.minStock) : 10);
 
+  let diffNotes = [];
   if (existing) {
+    const oldStock = Number(existing.stock) || 0;
+    const oldSell = Number(existing.sellPrice) || 0;
+    const oldCost = Number(existing.costPrice) || 0;
+
+    if (oldStock === newStock && oldSell === newPrice && oldCost === newCost && existing.name === title) {
+      return; // Skip duplicate echo of identical local write
+    }
+
+    if (oldStock !== newStock) {
+      const delta = newStock - oldStock;
+      diffNotes.push(delta > 0 ? `Stock restocked: ${oldStock} → ${newStock} (+${delta})` : `Stock reduced: ${oldStock} → ${newStock} (${delta})`);
+    }
+    if (oldSell !== newPrice) {
+      diffNotes.push(`Retail: ${formatCurrency(newPrice)}`);
+    }
+    if (oldCost !== newCost) {
+      diffNotes.push(`Cost: ${formatCurrency(newCost)}`);
+    }
+
     existing.stock = newStock;
-    existing.costPrice = parseFloat(row.purchase_cost) || existing.costPrice;
+    existing.costPrice = newCost || existing.costPrice;
     existing.sellPrice = newPrice || existing.sellPrice;
+    existing.minStock = minAlert;
     existing.name = row.title || existing.name;
     existing.category = row.category || existing.category;
   } else {
@@ -785,22 +1030,29 @@ function handleIncomingItemUpdate(row) {
       category: row.category || 'General',
       unit: row.unit || 'Pcs',
       stock: newStock,
-      minStock: row.min_stock_alert || 10,
-      costPrice: parseFloat(row.purchase_cost) || 0,
+      minStock: minAlert,
+      costPrice: newCost,
       sellPrice: newPrice,
       priceHistory: []
     });
+    diffNotes.push(`New item added (Stock: ${newStock}, Retail: ${formatCurrency(newPrice)})`);
   }
+
   saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
   renderInventoryCards();
   renderInventoryTable();
   updateBadges();
   renderKPICards();
 
+  if (newStock <= minAlert) {
+    diffNotes.push(newStock <= 0 ? 'OUT OF STOCK!' : `Low Stock Alert (≤ ${minAlert})`);
+  }
+
   showWebNotification(
-    'Inventory Synced from Counter',
-    `${title} — Price: ${formatCurrency(newPrice)} (Stock: ${newStock})`,
-    'inventory'
+    'Inventory Updated Across Cloud',
+    `${title} — ${diffNotes.join(' • ') || `Price: ${formatCurrency(newPrice)} (Stock: ${newStock})`}`,
+    'inventory',
+    row.sku
   );
 }
 
@@ -893,6 +1145,42 @@ setInterval(async () => {
   } catch (e) {}
 }, 30000);
 
+// 10-second incremental cloud delta poller (guarantees cross-app notifications even if WebSocket Realtime is off)
+let _isPollingCloudDelta = false;
+setInterval(async () => {
+  if (!supabaseClient || _isPollingCloudDelta) return;
+  _isPollingCloudDelta = true;
+  try {
+    const txQuery = _lastSeenCloudTxId > 0
+      ? supabaseClient.from('transactions').select('*').gt('id', _lastSeenCloudTxId).order('id', { ascending: true }).limit(25)
+      : supabaseClient.from('transactions').select('*').order('id', { ascending: false }).limit(5);
+    const { data: newTxs, error: txErr } = await txQuery;
+    if (!txErr && Array.isArray(newTxs) && newTxs.length > 0) {
+      if (_lastSeenCloudTxId === 0) {
+        const maxId = Math.max(...newTxs.map(t => Number(t.id) || 0));
+        if (maxId > 0) _lastSeenCloudTxId = maxId;
+      } else {
+        newTxs.forEach(row => handleIncomingTransaction(row));
+      }
+    }
+
+    if (_lastCloudItemUpdatedAtIso) {
+      const { data: updItems, error: itemErr } = await supabaseClient
+        .from('items')
+        .select('*')
+        .gt('updated_at', _lastCloudItemUpdatedAtIso)
+        .order('updated_at', { ascending: true })
+        .limit(50);
+      if (!itemErr && Array.isArray(updItems) && updItems.length > 0) {
+        updItems.forEach(row => handleIncomingItemUpdate(row));
+      }
+    }
+  } catch (e) {
+  } finally {
+    _isPollingCloudDelta = false;
+  }
+}, 10000);
+
 
 async function testAndConnectSupabase() {
   const rawUrl = (document.getElementById('setSupabaseUrl')?.value || '').trim();
@@ -951,6 +1239,7 @@ async function testAndConnectSupabase() {
 }
 
 function disconnectSupabase() {
+  if (!verifyWebOwnerPin('disconnect from Supabase Cloud')) return;
   const confirmed = confirm("Are you sure you want to disconnect from Supabase cloud? The app will operate in local demo mode.");
   if (!confirmed) return;
 
@@ -1276,6 +1565,7 @@ function switchTab(tabId) {
   const titles = {
     dashboard: 'Store Overview & Operations',
     inventory: 'Inventory Catalog & Pricing',
+    promotions: 'Seasonal Offers & Special Item Discounts',
     buying: 'Stock Procurement & Supplier Bills',
     sales: 'Sales Register & Transactions',
     terminals: 'POS Terminals & Hardware Health',
@@ -1297,6 +1587,8 @@ function switchTab(tabId) {
   if (tabId === 'inventory') {
     renderInventoryCards();
     renderInventoryTable();
+  } else if (tabId === 'promotions') {
+    renderPromotionsView();
   } else if (tabId === 'buying') {
     renderPurchasesTable();
   } else if (tabId === 'sales') {
@@ -1376,7 +1668,7 @@ function applyStoreSettingsToUI() {
 }
 
 function saveStoreSettingsForm() {
-  state.settings.storeName = document.getElementById('setStoreName').value.trim() || "SUMITHURU ENTERPRICES";
+  state.settings.storeName = document.getElementById('setStoreName').value.trim() || "SUMITHURU ENTERPRISES";
   state.settings.taxId = document.getElementById('setTaxId').value.trim();
   state.settings.address = document.getElementById('setAddress').value.trim();
   state.settings.phone = document.getElementById('setPhone').value.trim();
@@ -1678,6 +1970,7 @@ function renderAllViews() {
   renderTerminalCards();
   renderInventoryCards();
   renderInventoryTable();
+  if (typeof renderPromotionsView === 'function') renderPromotionsView();
   renderPurchasesTable();
   renderSalesTable();
   renderItemAnalyticsTable();
@@ -1698,6 +1991,14 @@ function updateBadges() {
   if (badgeLow) {
     badgeLow.textContent = `${lowCount} Low`;
     badgeLow.style.display = lowCount > 0 ? 'inline-block' : 'none';
+  }
+
+  const badgePromos = document.getElementById('badgeActivePromos');
+  if (badgePromos && typeof getPromoStatusInfo === 'function') {
+    const livePromoCount = (state.promotions || []).filter(pr => getPromoStatusInfo(pr).key === 'LIVE').length;
+    badgePromos.textContent = `${livePromoCount} Live`;
+    if (livePromoCount > 0) badgePromos.classList.remove('hidden');
+    else badgePromos.classList.add('hidden');
   }
 
   const sidebarCountAll = document.getElementById('sidebarCountAll');
@@ -1765,7 +2066,11 @@ function renderKPICards() {
     orders = state.sales.length;
     rev = state.sales.reduce((acc, s) => acc + (parseFloat(s.total) || 0), 0);
     cogs = state.sales.reduce((acc, s) => acc + (parseFloat(s.cogs) || 0), 0);
-    profit = Math.max(0, rev - cogs);
+    profit = state.sales.reduce((acc, s) => {
+      if (s.profit != null && !isNaN(parseFloat(s.profit))) return acc + parseFloat(s.profit);
+      const netExclTax = Math.max(0, (parseFloat(s.total) || 0) - (parseFloat(s.tax) || 0));
+      return acc + Math.max(0, netExclTax - (parseFloat(s.cogs) || 0));
+    }, 0);
   } else {
     rev = state.totalRevenue || 0;
     profit = state.totalProfit || 0;
@@ -2109,8 +2414,10 @@ function renderInventoryTable() {
   }
 
   tbody.innerHTML = filtered.map(p => {
-    const unitProfit = p.sellPrice - p.costPrice;
-    const marginPct = p.sellPrice > 0 ? ((unitProfit / p.sellPrice) * 100).toFixed(1) : 0;
+    const activePromo = typeof getBestActivePromotionForItem === 'function' ? getBestActivePromotionForItem(p) : null;
+    const effectivePrice = activePromo ? activePromo.promoPrice : p.sellPrice;
+    const unitProfit = effectivePrice - p.costPrice;
+    const marginPct = effectivePrice > 0 ? ((unitProfit / effectivePrice) * 100).toFixed(1) : 0;
     const isLowStock = Number(p.stock || 0) <= Number(p.minStock || 10);
     const isOutOfStock = Number(p.stock || 0) <= 0;
 
@@ -2124,7 +2431,10 @@ function renderInventoryTable() {
             </button>
           </div>
         </td>
-        <td class="font-bold text-white min-w-[240px]">${p.name}</td>
+        <td class="font-bold text-white min-w-[240px]">
+          <div>${p.name}</div>
+          ${activePromo ? `<div class="text-[10px] text-amber-400 font-semibold mt-0.5">${activePromo.promo.name} (${activePromo.badge})</div>` : ''}
+        </td>
         <td class="text-slate-300 w-32">
           <span class="badge-pill-neutral font-medium">${p.category}</span>
         </td>
@@ -2134,7 +2444,9 @@ function renderInventoryTable() {
           </span>
         </td>
         <td class="text-right font-mono text-slate-300 w-28">${formatCurrency(p.costPrice)}</td>
-        <td class="text-right font-mono text-white font-bold w-28">${formatCurrency(p.sellPrice)}</td>
+        <td class="text-right font-mono w-28">
+          ${activePromo ? `<span class="text-amber-300 font-bold">${formatCurrency(effectivePrice)}</span><span class="block text-[10px] text-slate-500 line-through">${formatCurrency(p.sellPrice)}</span>` : `<span class="text-white font-bold">${formatCurrency(p.sellPrice)}</span>`}
+        </td>
         <td class="text-right font-mono text-emerald-400 font-bold w-28">+${formatCurrency(unitProfit)}</td>
         <td class="text-right w-24">
           <span class="badge-pill-success">${marginPct}%</span>
@@ -2196,8 +2508,10 @@ function renderInventoryCards(prefilteredList) {
   }
 
   container.innerHTML = items.map(p => {
-    const unitProfit = p.sellPrice - p.costPrice;
-    const marginPct = p.sellPrice > 0 ? ((unitProfit / p.sellPrice) * 100).toFixed(1) : 0;
+    const activePromo = typeof getBestActivePromotionForItem === 'function' ? getBestActivePromotionForItem(p) : null;
+    const effectivePrice = activePromo ? activePromo.promoPrice : p.sellPrice;
+    const unitProfit = effectivePrice - p.costPrice;
+    const marginPct = effectivePrice > 0 ? ((unitProfit / effectivePrice) * 100).toFixed(1) : 0;
     const isLowStock = Number(p.stock || 0) <= Number(p.minStock || 10);
     const isOutOfStock = Number(p.stock || 0) <= 0;
 
@@ -2207,6 +2521,7 @@ function renderInventoryCards(prefilteredList) {
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="badge-pill-neutral font-semibold">${p.category || 'Grocery'}</span>
+            ${activePromo ? `<span class="badge-pill-warning font-bold">${activePromo.badge}</span>` : ''}
             <span class="text-[11px] font-mono font-medium text-slate-300 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded-md flex items-center gap-1">
               <span>${p.sku}</span>
               <button onclick="copyToClipboard('${p.sku}')" class="hover:text-purple-400" title="Copy Barcode"><i data-lucide="copy" class="w-3 h-3"></i></button>
@@ -2223,8 +2538,9 @@ function renderInventoryCards(prefilteredList) {
           
           <div class="flex items-baseline justify-between pt-2 border-t border-slate-800/80">
             <div>
-              <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Retail Selling</span>
-              <span class="text-lg font-black text-white font-mono">${formatCurrency(p.sellPrice)}</span>
+              <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">${activePromo ? 'Seasonal Promo Price' : 'Retail Selling'}</span>
+              <span class="text-lg font-black ${activePromo ? 'text-amber-300' : 'text-white'} font-mono">${formatCurrency(effectivePrice)}</span>
+              ${activePromo ? `<span class="text-[11px] text-slate-500 line-through font-mono ml-1">${formatCurrency(p.sellPrice)}</span>` : ''}
             </div>
             <div class="text-right">
               <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Cost Price</span>
@@ -2233,7 +2549,7 @@ function renderInventoryCards(prefilteredList) {
           </div>
 
           <div class="flex items-center justify-between text-xs pt-1">
-            <span class="text-[11px] text-slate-400 font-medium">Profit Margin:</span>
+            <span class="text-[11px] text-slate-400 font-medium">${activePromo ? activePromo.promo.name : 'Profit Margin:'}</span>
             <span class="badge-pill-success font-bold">+${formatCurrency(unitProfit)} (${marginPct}%)</span>
           </div>
         </div>
@@ -2256,10 +2572,16 @@ function renderInventoryCards(prefilteredList) {
             `}
           </div>
 
-          <button onclick="openProductEditModal('${p.sku}')" class="btn-secondary text-xs py-1.5 px-3">
-            <i data-lucide="edit-3" class="w-3 h-3"></i>
-            <span>Edit</span>
-          </button>
+          <div class="flex items-center gap-1.5">
+            <button onclick="openProductEditModal('${p.sku}')" class="btn-secondary text-xs py-1.5 px-2.5" title="Edit Product">
+              <i data-lucide="edit-3" class="w-3 h-3"></i>
+              <span>Edit</span>
+            </button>
+            <button onclick="openPurchaseModal('${p.sku}')" class="btn-primary text-xs py-1.5 px-2.5" title="Restock Product">
+              <i data-lucide="package-plus" class="w-3 h-3"></i>
+              <span>Restock</span>
+            </button>
+          </div>
         </div>
       </div>
     `;
@@ -2339,6 +2661,22 @@ function handleSidebarSearch(val) {
   renderInventoryTable();
 }
 
+function setYellowSyncButtonsBusy(isBusy) {
+  const btns = document.querySelectorAll('button[onclick*="triggerImmediatePosSync"], #btnRequestPosSync');
+  btns.forEach(b => {
+    if (isBusy) {
+      if (!b.dataset.origHtml) b.dataset.origHtml = b.innerHTML;
+      b.disabled = true;
+      b.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Syncing...</span>`;
+    } else if (b.dataset.origHtml) {
+      b.disabled = false;
+      b.innerHTML = b.dataset.origHtml;
+      delete b.dataset.origHtml;
+    }
+  });
+  if (window.lucide) { try { lucide.createIcons(); } catch(e) {} }
+}
+
 function triggerImmediatePosSync() {
   if (typeof requestImmediatePosSync === 'function') {
     requestImmediatePosSync();
@@ -2409,12 +2747,33 @@ function calculateLiveMargin() {
   if (marginElem) marginElem.textContent = `Margin: ${marginPct}%`;
 }
 
+function verifyWebOwnerPin(actionLabel) {
+  try {
+    const unlockedUntil = parseInt(sessionStorage.getItem('cloudpos_owner_unlocked_until') || '0', 10);
+    if (unlockedUntil > Date.now()) return true;
+  } catch (e) {}
+
+  const expectedPin = String(state.owner?.pin || '1234').trim();
+  const entered = prompt(`Owner Security PIN required to ${actionLabel}:`);
+  if (entered === null) return false;
+  if (entered.trim() !== expectedPin) {
+    alert("Incorrect Owner Security PIN.");
+    return false;
+  }
+  try {
+    sessionStorage.setItem('cloudpos_owner_unlocked_until', String(Date.now() + 15 * 60 * 1000));
+  } catch (e) {}
+  return true;
+}
+
 function deleteCurrentProduct() {
   const origSku = document.getElementById('editOriginalSku').value;
   if (!origSku) return;
 
   const product = state.products.find(p => p.sku === origSku);
   if (!product) return;
+
+  if (!verifyWebOwnerPin(`delete "${product.name}"`)) return;
 
   const confirmed = confirm(`Are you sure you want to permanently delete "${product.name}" (SKU: ${product.sku}) from inventory?`);
   if (!confirmed) return;
@@ -2423,8 +2782,14 @@ function deleteCurrentProduct() {
   saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
 
   if (supabaseClient) {
-    supabaseClient.from('items').delete().eq('sku', origSku).then(() => {
-      console.log("Deleted item from Supabase:", origSku);
+    supabaseClient.from('items').delete().eq('sku', origSku).then(({ error }) => {
+      if (error) {
+        console.warn("Supabase delete error:", error);
+        showWebNotification('Cloud Delete Warning', `Removed locally, but cloud delete failed: ${error.message}`, 'inventory');
+      } else {
+        console.log("Deleted item from Supabase:", origSku);
+        pushRemoteForceSyncCommand().catch(() => {});
+      }
     }).catch(err => console.warn("Supabase delete error:", err));
   }
 
@@ -2561,7 +2926,7 @@ function renderPurchasesTable() {
             </button>
           ` : `<span class="badge-pill-neutral">No Photo</span>`}
           <div class="flex items-center gap-1.5">
-            <button onclick="openPurchaseVoucherModal('${p.id || origIdx}')" class="btn-secondary text-xs py-1 px-3">Voucher</button>
+            <button onclick="openPurchaseVoucherModal('${p.id || origIdx}')" class="btn-secondary text-xs py-1 px-3">Bill</button>
             <button onclick="deletePurchaseLog('${p.id}')" class="p-1.5 text-slate-400 hover:text-red-400 transition" title="Delete purchase record">
               <i data-lucide="trash-2" class="w-4 h-4"></i>
             </button>
@@ -2574,7 +2939,7 @@ function renderPurchasesTable() {
   lucide.createIcons();
 }
 
-// Inward Goods Receipt Voucher Modal Preview (Matching Modern HTML UI)
+// Inward Goods Receipt Bill Modal Preview (Matching Modern HTML UI)
 function openPurchaseVoucherModal(idOrIndex) {
   const p = state.purchases.find(item => item.id === idOrIndex || item.invoiceNum === idOrIndex) || state.purchases[idOrIndex];
   if (!p) return;
@@ -2588,7 +2953,7 @@ function openPurchaseVoucherModal(idOrIndex) {
   const totalEl = document.getElementById('pvModalTotal');
   const itemsBody = document.getElementById('pvModalItemsBody');
 
-  if (dateEl) dateEl.textContent = `${p.date || 'Today'} • Inward Stock Voucher`;
+  if (dateEl) dateEl.textContent = `${p.date || 'Today'} • Inward Stock Bill`;
   if (suppEl) suppEl.textContent = p.supplier || 'General Supplier';
   if (invEl) invEl.textContent = p.invoiceNum || 'PO-000';
   if (totalEl) totalEl.textContent = formatCurrency(p.totalCost || 0);
@@ -2630,7 +2995,7 @@ function closePurchaseVoucherModal() {
   closeAnimatedModal('purchaseVoucherModal');
 }
 
-function openPurchaseModal() {
+function openPurchaseModal(preselectSku) {
   const modal = document.getElementById('purchaseLogModal');
   const select = document.getElementById('purchProductSelect');
 
@@ -2640,15 +3005,24 @@ function openPurchaseModal() {
     `).join('');
   }
 
-  if (state.products.length > 0) {
-    document.getElementById('purchUnitCost').value = state.products[0].costPrice;
-    calculatePurchaseTotal();
-  }
-
   document.getElementById('purchInvoiceNum').value = 'PO-' + Math.floor(10000 + Math.random() * 90000);
   document.getElementById('purchSupplier').value = '';
   document.getElementById('purchQuantity').value = 25;
   removePurchPhoto();
+
+  if (state.products.length > 0) {
+    let selectedProd = state.products[0];
+    if (preselectSku) {
+      const targetSku = String(preselectSku).trim().toLowerCase();
+      const matched = state.products.find(p => String(p.sku || '').trim().toLowerCase() === targetSku);
+      if (matched) {
+        selectedProd = matched;
+        if (select) select.value = matched.sku;
+      }
+    }
+    document.getElementById('purchUnitCost').value = selectedProd.costPrice;
+    calculatePurchaseTotal();
+  }
 
   openAnimatedModal(modal);
 }
@@ -2711,14 +3085,290 @@ function closeBillPhotoModal() {
 }
 
 function deletePurchaseLog(id) {
+  const target = state.purchases.find(p => p.id === id);
+  if (!verifyWebOwnerPin(`delete purchase log ${target?.invoiceNum || id}`)) return;
+
   const confirmed = confirm("Are you sure you want to delete this purchase log? (Stock count will not be reversed)");
   if (!confirmed) return;
 
   state.purchases = state.purchases.filter(p => p.id !== id);
   saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
+
+  if (supabaseClient && target?.invoiceNum) {
+    supabaseClient.from('transactions').delete().eq('transaction_number', target.invoiceNum).then(({ error }) => {
+      if (error) console.warn("Supabase purchase delete warning:", error);
+      else pushRemoteForceSyncCommand().catch(() => {});
+    }).catch(err => console.warn("Supabase purchase delete error:", err));
+  }
+
   renderPurchasesTable();
   updateBadges();
   showLivePill("Deleted purchase log");
+}
+
+// ============================================================
+// 2b. SEASONAL OFFERS & SPECIAL ITEM PROMOTIONS
+// ============================================================
+function getPromoStatusInfo(promo) {
+  const today = getLocalDateStr(new Date());
+  const start = String(promo.startDate || '').slice(0, 10);
+  const end = String(promo.endDate || '').slice(0, 10);
+  if (!promo.isActive) return { key: 'INACTIVE', label: 'PAUSED', badgeClass: 'badge-pill-warning' };
+  if (start && today < start) return { key: 'SCHEDULED', label: 'SCHEDULED', badgeClass: 'badge-pill-neutral' };
+  if (end && today > end) return { key: 'INACTIVE', label: 'EXPIRED', badgeClass: 'badge-pill-danger' };
+  return { key: 'LIVE', label: 'LIVE NOW', badgeClass: 'badge-pill-success' };
+}
+
+function formatPromoOfferText(promo) {
+  const val = parseFloat(promo.discountValue) || 0;
+  const cur = (state.settings?.currencySymbol || 'Rs. ').trim();
+  const dtype = String(promo.discountType || 'PERCENT').toUpperCase();
+  if (dtype === 'FIXED_OFF') return `-${cur} ${val.toLocaleString()}`;
+  if (dtype === 'FIXED_PRICE') return `${cur} ${val.toLocaleString()}`;
+  return `-${val}% OFF`;
+}
+
+function computePromoUnitDiscount(promo, regularPrice) {
+  const reg = parseFloat(regularPrice) || 0;
+  const val = parseFloat(promo.discountValue) || 0;
+  if (reg <= 0 || val <= 0) return 0;
+  const dtype = String(promo.discountType || 'PERCENT').toUpperCase();
+  if (dtype === 'FIXED_OFF') return Math.min(reg, val);
+  if (dtype === 'FIXED_PRICE') return Math.max(0, reg - val);
+  return Math.min(reg, Math.round(reg * (val / 100) * 100) / 100);
+}
+
+function getBestActivePromotionForItem(product) {
+  if (!product || !(parseFloat(product.sellPrice) > 0)) return null;
+  let best = null;
+  let bestDisc = 0;
+  const pSku = String(product.sku || '').trim().toLowerCase();
+  const pCat = String(product.category || '').trim().toLowerCase();
+
+  (state.promotions || []).forEach(promo => {
+    if (getPromoStatusInfo(promo).key !== 'LIVE') return;
+    const scope = String(promo.scopeType || 'SKU').toUpperCase();
+    const targets = String(promo.targetValues || '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    const matched = scope === 'ALL'
+      || (scope === 'CATEGORY' && targets.includes(pCat))
+      || (scope === 'SKU' && targets.includes(pSku));
+    if (!matched) return;
+
+    const unitDisc = computePromoUnitDiscount(promo, product.sellPrice);
+    if (unitDisc > bestDisc) {
+      bestDisc = unitDisc;
+      best = promo;
+    }
+  });
+
+  if (!best) return null;
+  return {
+    promo: best,
+    unitDisc: bestDisc,
+    promoPrice: Math.max(0, (parseFloat(product.sellPrice) || 0) - bestDisc),
+    badge: formatPromoOfferText(best)
+  };
+}
+
+function renderPromotionsView() {
+  const grid = document.getElementById('promotionsGrid');
+  const countPill = document.getElementById('promotionsCountPill');
+  const promos = state.promotions || [];
+  if (countPill) countPill.textContent = `${promos.length} Campaign${promos.length === 1 ? '' : 's'}`;
+  if (!grid) return;
+
+  const q = (document.getElementById('promoSearch')?.value || '').trim().toLowerCase();
+  const statusFilter = document.getElementById('promoStatusFilter')?.value || 'ALL';
+
+  const filtered = promos.filter(pr => {
+    const info = getPromoStatusInfo(pr);
+    const matchesStatus = statusFilter === 'ALL' || info.key === statusFilter;
+    const matchesSearch = !q
+      || String(pr.name || '').toLowerCase().includes(q)
+      || String(pr.code || '').toLowerCase().includes(q)
+      || String(pr.targetValues || '').toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `
+      <div class="col-span-full py-14 text-center text-slate-400 card-modern p-8">
+        <i data-lucide="zap" class="w-10 h-10 text-amber-400/70 mx-auto mb-2"></i>
+        <h4 class="text-sm font-bold text-slate-200">No seasonal promotions found</h4>
+        <p class="text-xs text-slate-400 mt-1">Click "+ New Seasonal Offer" to create time-limited discounts for specific products or categories.</p>
+      </div>
+    `;
+    if (window.lucide) lucide.createIcons();
+    return;
+  }
+
+  grid.innerHTML = filtered.map(pr => {
+    const st = getPromoStatusInfo(pr);
+    const offerText = formatPromoOfferText(pr);
+    const scope = String(pr.scopeType || 'SKU').toUpperCase();
+    const targetDesc = scope === 'ALL'
+      ? 'All Store Products'
+      : (scope === 'CATEGORY' ? `Categories: ${pr.targetValues || '—'}` : `SKUs: ${pr.targetValues || '—'}`);
+
+    return `
+      <div class="card-modern p-5 flex flex-col justify-between space-y-4 hover:border-slate-700 transition">
+        <div class="flex items-start justify-between gap-2">
+          <span class="text-[11px] font-mono text-slate-400 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded">${pr.code}</span>
+          <span class="${st.badgeClass} font-bold">${st.label}</span>
+        </div>
+
+        <div class="space-y-1.5">
+          <h4 class="text-sm font-bold text-white leading-snug">${pr.name}</h4>
+          <p class="text-xs text-slate-400 line-clamp-2" title="${targetDesc}">${targetDesc}</p>
+          <p class="text-[11px] font-mono text-slate-300 pt-1">${pr.startDate} &rarr; ${pr.endDate}</p>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
+          <div>
+            <span class="text-[10px] text-slate-400 uppercase block">Seasonal Offer</span>
+            <span class="text-base font-black text-amber-300 font-mono">${offerText}</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="togglePromoActive('${pr.code}')" class="btn-secondary text-xs py-1.5 px-2.5">
+              ${pr.isActive ? 'Pause' : 'Enable'}
+            </button>
+            <button onclick="openPromoModal('${pr.code}')" class="btn-primary text-xs py-1.5 px-2.5">
+              Edit
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  if (window.lucide) lucide.createIcons();
+}
+
+function populatePromoTargetChecklist(selectedCSV = '') {
+  const scope = document.getElementById('promoScopeType')?.value || 'SKU';
+  const wrapper = document.getElementById('promoTargetsWrapper');
+  const label = document.getElementById('promoTargetsLabel');
+  const container = document.getElementById('promoTargetsChecklist');
+  if (!container) return;
+
+  if (scope === 'ALL') {
+    if (wrapper) wrapper.classList.add('hidden');
+    return;
+  }
+  if (wrapper) wrapper.classList.remove('hidden');
+
+  const selectedSet = new Set(
+    String(selectedCSV || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+  );
+
+  if (scope === 'CATEGORY') {
+    if (label) label.textContent = 'Select Categories *';
+    const cats = [...new Set((state.products || []).map(p => p.category || 'General'))].sort();
+    container.innerHTML = cats.map(cat => `
+      <label class="flex items-center gap-2 p-1.5 rounded hover:bg-slate-900 cursor-pointer text-slate-200">
+        <input type="checkbox" class="promo-target-chk rounded border-slate-600 text-blue-600" value="${cat}" ${selectedSet.has(cat.toLowerCase()) ? 'checked' : ''}>
+        <span>${cat}</span>
+      </label>
+    `).join('') || '<p class="text-slate-500 p-2">No categories available yet.</p>';
+  } else {
+    if (label) label.textContent = 'Select Special Products (SKUs) *';
+    const sorted = [...(state.products || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    container.innerHTML = sorted.map(p => `
+      <label class="flex items-center justify-between gap-2 p-1.5 rounded hover:bg-slate-900 cursor-pointer text-slate-200">
+        <span class="flex items-center gap-2 min-w-0">
+          <input type="checkbox" class="promo-target-chk rounded border-slate-600 text-blue-600" value="${p.sku}" ${selectedSet.has(String(p.sku || '').toLowerCase()) ? 'checked' : ''}>
+          <span class="truncate">${p.name}</span>
+        </span>
+        <span class="text-[10px] font-mono text-slate-400 flex-shrink-0">${p.sku} • ${formatCurrency(p.sellPrice)}</span>
+      </label>
+    `).join('') || '<p class="text-slate-500 p-2">Add products to inventory first.</p>';
+  }
+}
+
+function openPromoModal(code) {
+  const title = document.getElementById('promoModalTitle');
+  const btnDelete = document.getElementById('btnDeletePromo');
+  const existing = code ? (state.promotions || []).find(p => p.code === code) : null;
+
+  if (existing) {
+    if (title) title.innerHTML = `<i data-lucide="zap" class="w-4 h-4 text-amber-400"></i><span>Edit Seasonal Offer: ${existing.name}</span>`;
+    document.getElementById('promoEditOrigCode').value = existing.code;
+    document.getElementById('promoName').value = existing.name;
+    document.getElementById('promoDiscType').value = existing.discountType || 'PERCENT';
+    document.getElementById('promoDiscValue').value = existing.discountValue;
+    document.getElementById('promoStartDate').value = String(existing.startDate || '').slice(0, 10);
+    document.getElementById('promoEndDate').value = String(existing.endDate || '').slice(0, 10);
+    document.getElementById('promoScopeType').value = existing.scopeType || 'SKU';
+    document.getElementById('promoIsActive').checked = existing.isActive !== false;
+    populatePromoTargetChecklist(existing.targetValues || '');
+    if (btnDelete) btnDelete.classList.remove('hidden');
+  } else {
+    if (title) title.innerHTML = `<i data-lucide="zap" class="w-4 h-4 text-amber-400"></i><span>New Seasonal Offer</span>`;
+    const today = getLocalDateStr(new Date());
+    const twoWeeks = new Date();
+    twoWeeks.setDate(twoWeeks.getDate() + 14);
+    document.getElementById('promoEditOrigCode').value = '';
+    document.getElementById('promoName').value = '';
+    document.getElementById('promoDiscType').value = 'PERCENT';
+    document.getElementById('promoDiscValue').value = '10';
+    document.getElementById('promoStartDate').value = today;
+    document.getElementById('promoEndDate').value = getLocalDateStr(twoWeeks);
+    document.getElementById('promoScopeType').value = 'SKU';
+    document.getElementById('promoIsActive').checked = true;
+    populatePromoTargetChecklist('');
+    if (btnDelete) btnDelete.classList.add('hidden');
+  }
+
+  if (window.lucide) lucide.createIcons();
+  openAnimatedModal('promoEditModal');
+}
+
+function closePromoModal() {
+  closeAnimatedModal('promoEditModal');
+}
+
+async function togglePromoActive(code) {
+  const promo = (state.promotions || []).find(p => p.code === code);
+  if (!promo) return;
+  promo.isActive = !promo.isActive;
+  promo.updatedAt = new Date().toISOString();
+  saveStoredItem(STORAGE_KEYS.PROMOTIONS, state.promotions);
+  renderAllViews();
+
+  if (supabaseClient) {
+    supabaseClient.from('promotions').update({ is_active: promo.isActive, updated_at: promo.updatedAt }).eq('code', promo.code)
+      .then(({ error }) => {
+        if (!error) pushRemoteForceSyncCommand().catch(() => {});
+      }).catch(() => {});
+  }
+  showLivePill(`${promo.name} ${promo.isActive ? 'enabled' : 'paused'}`);
+}
+
+async function deleteCurrentPromo() {
+  const origCode = document.getElementById('promoEditOrigCode')?.value;
+  if (!origCode) return;
+  const promo = (state.promotions || []).find(p => p.code === origCode);
+  if (!promo) return;
+  if (!verifyWebOwnerPin(`delete seasonal offer "${promo.name}"`)) return;
+  if (!confirm(`Delete seasonal offer "${promo.name}"?`)) return;
+
+  state.promotions = (state.promotions || []).filter(p => p.code !== origCode);
+  saveStoredItem(STORAGE_KEYS.PROMOTIONS, state.promotions);
+
+  if (supabaseClient) {
+    supabaseClient.from('promotions').delete().eq('code', origCode).then(({ error }) => {
+      if (error) console.warn("Supabase promo delete warning:", error);
+      else pushRemoteForceSyncCommand().catch(() => {});
+    }).catch(() => {});
+  }
+
+  closePromoModal();
+  renderAllViews();
+  showLivePill(`Deleted seasonal offer: ${promo.name}`);
 }
 
 // ============================================================
@@ -2948,7 +3598,9 @@ function renderSalesTable() {
   `).join('');
 
   if (cardGrid) {
-    cardGrid.innerHTML = filtered.map(s => `
+    cardGrid.innerHTML = filtered.map(s => {
+      const savedTotal = Number(s.totalDiscounted ?? ((Number(s.itemPromoDisc) || 0) + (Number(s.discount) || 0))) || 0;
+      return `
       <div onclick="openReceiptModal('${s.invoiceNum}')" class="card-modern p-5 flex flex-col justify-between space-y-3 cursor-pointer hover:border-slate-700 transition">
         <div class="flex items-start justify-between gap-2">
           <div>
@@ -2961,7 +3613,7 @@ function renderSalesTable() {
         <div class="space-y-1 pt-2 border-t border-slate-800/80">
           <h4 class="text-sm font-bold text-white leading-snug">${s.customer}</h4>
           <p class="text-xs text-slate-400">${s.terminal} • Cashier: <span class="text-slate-200">${s.cashier}</span></p>
-          <p class="text-xs text-slate-400">${s.items.length} item${s.items.length === 1 ? '' : 's'} sold</p>
+          <p class="text-xs text-slate-400">${s.items.length} item${s.items.length === 1 ? '' : 's'} sold${savedTotal > 0 ? ` • <span class="text-amber-400 font-semibold">Saved ${formatCurrency(savedTotal)}</span>` : ''}</p>
         </div>
 
         <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between">
@@ -2975,7 +3627,8 @@ function renderSalesTable() {
           </div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   lucide.createIcons();
@@ -2990,10 +3643,33 @@ function openReceiptModal(invNum) {
   document.getElementById('modalInvNum').textContent = sale.invoiceNum;
   document.getElementById('modalCashier').textContent = sale.cashier || 'POS Cashier';
   const saleDate = sale.date || new Date().toISOString().split('T')[0];
-  document.getElementById('modalDate').textContent = `${saleDate} ${sale.time || ''} • Sales Receipt Voucher`.trim();
+  document.getElementById('modalDate').textContent = `${saleDate} ${sale.time || ''} • Sales Receipt Bill`.trim();
   document.getElementById('modalLane').textContent = (sale.terminal || 'POS-01').replace('Terminal ', '');
-  document.getElementById('modalSubtotal').textContent = formatCurrency(sale.subtotal || sale.total || 0);
-  document.getElementById('modalDiscount').textContent = formatCurrency(sale.discount || 0);
+
+  const itemPromoDisc = Number(sale.itemPromoDisc) || (sale.items || []).reduce((acc, it) => acc + (parseFloat(it.discount) || 0), 0);
+  const billDisc = Number(sale.discount) || 0;
+  const totalDiscounted = itemPromoDisc + billDisc;
+  const grossSub = Number(sale.grossSubtotal) || ((sale.items || []).reduce((acc, it) => acc + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0)) || sale.subtotal || sale.total || 0;
+
+  const subLbl = document.getElementById('modalSubtotalLabel');
+  if (subLbl) subLbl.textContent = itemPromoDisc > 0 ? 'Gross Subtotal:' : 'Subtotal:';
+  document.getElementById('modalSubtotal').textContent = formatCurrency(itemPromoDisc > 0 ? grossSub : (sale.subtotal || sale.total || 0));
+
+  const itemPromoRow = document.getElementById('modalItemPromoRow');
+  const itemPromoEl = document.getElementById('modalItemPromoDisc');
+  if (itemPromoRow && itemPromoEl) {
+    if (itemPromoDisc > 0) {
+      itemPromoRow.classList.remove('hidden');
+      itemPromoEl.textContent = `-${formatCurrency(itemPromoDisc)}`;
+    } else {
+      itemPromoRow.classList.add('hidden');
+    }
+  }
+
+  const discLbl = document.getElementById('modalDiscountLabel');
+  if (discLbl) discLbl.textContent = totalDiscounted > 0 ? 'Total Discounted:' : 'Discount:';
+  document.getElementById('modalDiscount').textContent = totalDiscounted > 0 ? `-${formatCurrency(totalDiscounted)}` : formatCurrency(0);
+
   document.getElementById('modalTotal').textContent = formatCurrency(sale.total || 0);
   document.getElementById('modalPayment').textContent = sale.paymentMethod || 'Cash';
   document.getElementById('modalTendered').textContent = formatCurrency(sale.tendered || sale.total || 0);
@@ -3001,17 +3677,22 @@ function openReceiptModal(invNum) {
 
   const itemsList = document.getElementById('modalItemsList');
   if (itemsList) {
-    itemsList.innerHTML = (sale.items || []).map(it => `
+    itemsList.innerHTML = (sale.items || []).map(it => {
+      const lineDisc = parseFloat(it.discount) || 0;
+      const netLine = Math.max(0, ((it.qty || 1) * (it.price || 0)) - lineDisc);
+      return `
       <tr>
         <td class="p-2.5 font-medium text-white">
           <div>${it.name || 'Grocery Item'}</div>
           ${it.sku ? `<div class="text-[10px] text-slate-400 font-mono">SKU: ${it.sku}</div>` : ''}
+          ${lineDisc > 0 ? `<div class="text-[10px] text-amber-400 font-mono">Seasonal Offer (${it.promoName || 'Promo'}): -${formatCurrency(lineDisc)}</div>` : ''}
         </td>
         <td class="p-2.5 text-center font-mono font-medium text-white">${it.qty || 1}</td>
         <td class="p-2.5 text-right font-mono text-slate-300">${formatCurrency(it.price || 0)}</td>
-        <td class="p-2.5 text-right font-mono font-semibold text-emerald-400">${formatCurrency((it.qty || 1) * (it.price || 0))}</td>
+        <td class="p-2.5 text-right font-mono font-semibold text-emerald-400">${formatCurrency(netLine)}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   }
 
   openAnimatedModal('receiptModal');
@@ -3027,7 +3708,7 @@ function closeReceiptModal() {
 // ============================================================
 function getItemSalesMetrics(sku, period) {
   const product = state.products.find(p => p.sku === sku);
-  if (!product) return { unitsSold: 0, revenue: 0, cogs: 0, profit: 0, margin: 0 };
+  if (!product) return { unitsSold: 0, revenue: 0, cogs: 0, profit: 0, margin: 0, billsCount: 0, terminalVolumes: {} };
 
   const now = new Date();
   const todayStr = getLocalDateStr(now);
@@ -3052,6 +3733,8 @@ function getItemSalesMetrics(sku, period) {
   let unitsSold = 0;
   let revenue = 0;
   let cogs = 0;
+  let billsCount = 0;
+  const terminalVolumes = {};
 
   (state.sales || []).forEach(s => {
     const sDate = s.date || todayStr;
@@ -3060,9 +3743,14 @@ function getItemSalesMetrics(sku, period) {
     if (minDateStr && sDate < minDateStr) return;
 
     const items = s.items || [];
-    const grossSum = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0);
+    const linesNetSum = items.reduce((acc, it) => {
+      const lineNet = Math.max(0, ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)) - (parseFloat(it.discount) || 0));
+      return acc + lineNet;
+    }, 0);
     const netExclTax = Math.max(0, (parseFloat(s.total) || 0) - (parseFloat(s.tax) || 0));
-    const discountFactor = grossSum > 0 ? (netExclTax / grossSum) : 1;
+    const discountFactor = linesNetSum > 0 ? (netExclTax / linesNetSum) : 1;
+    let matchedInBill = false;
+    const termName = String(s.terminal || 'Terminal 01');
 
     items.forEach(it => {
       const itSku = String(it.sku || '').trim().toLowerCase();
@@ -3070,18 +3758,23 @@ function getItemSalesMetrics(sku, period) {
       if ((targetSku && itSku === targetSku) || (targetName && itName === targetName)) {
         const qty = parseFloat(it.qty) || 1;
         const unitPrice = parseFloat(it.price) || parseFloat(product.sellPrice) || 0;
+        const lineDisc = parseFloat(it.discount) || 0;
+        const lineAfterPromo = Math.max(0, (qty * unitPrice) - lineDisc);
         const unitCost = (parseFloat(it.cost) > 0 ? parseFloat(it.cost) : parseFloat(product.costPrice)) || 0;
         unitsSold += qty;
-        revenue += (qty * unitPrice) * discountFactor;
+        revenue += lineAfterPromo * discountFactor;
         cogs += (qty * unitCost);
+        terminalVolumes[termName] = (terminalVolumes[termName] || 0) + qty;
+        matchedInBill = true;
       }
     });
+    if (matchedInBill) billsCount++;
   });
 
   const profit = revenue - cogs;
   const margin = revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : '0.0';
 
-  return { unitsSold, revenue, cogs, profit, margin };
+  return { unitsSold, revenue, cogs, profit, margin, billsCount, terminalVolumes };
 }
 
 function renderItemAnalyticsTable() {
@@ -3252,10 +3945,26 @@ function openItemInsightsModal(sku) {
   `).join('');
 
   // Advanced Stats
-  document.getElementById('insAvgPerBill').textContent = `${(1 + (metrics.unitsSold % 3) * 0.4).toFixed(1)} ${p.unit}`;
-  document.getElementById('insTopTerminal').textContent = `Terminal 01 (${(45 + (metrics.unitsSold % 20))}% volume)`;
-  const daysLeft = p.stock > 0 ? Math.round(p.stock / Math.max(1, (metrics.unitsSold / 7))) : 0;
-  document.getElementById('insStockRunRate').textContent = `~${daysLeft} Days of Stock Left`;
+  const avgPerBill = metrics.billsCount > 0 ? (metrics.unitsSold / metrics.billsCount) : 0;
+  document.getElementById('insAvgPerBill').textContent = metrics.billsCount > 0
+    ? `${avgPerBill.toFixed(1)} ${p.unit}`
+    : `0 ${p.unit}`;
+
+  const termEntries = Object.entries(metrics.terminalVolumes || {}).sort((a, b) => b[1] - a[1]);
+  if (termEntries.length > 0 && metrics.unitsSold > 0) {
+    const [topTermName, topTermQty] = termEntries[0];
+    const pct = Math.round((topTermQty / metrics.unitsSold) * 100);
+    document.getElementById('insTopTerminal').textContent = `${topTermName} (${pct}% volume)`;
+  } else {
+    document.getElementById('insTopTerminal').textContent = 'No sales in period';
+  }
+
+  const periodDays = (period === 'today' || period === 'yesterday') ? 1 : (period === '30days' ? 30 : 7);
+  const dailyRate = metrics.unitsSold / periodDays;
+  const daysLeft = p.stock > 0 && dailyRate > 0 ? Math.round(p.stock / dailyRate) : (p.stock > 0 ? 999 : 0);
+  document.getElementById('insStockRunRate').textContent = daysLeft >= 999
+    ? 'Sufficient (Low velocity)'
+    : `~${daysLeft} Days of Stock Left`;
 
   openAnimatedModal('itemInsightsModal');
 }
@@ -3506,6 +4215,8 @@ function restoreFullDatabaseBackup(file) {
         alert("Invalid backup file format. Expected a valid CloudPOS backup.");
         return;
       }
+
+      if (!verifyWebOwnerPin('restore a full database backup')) return;
 
       const confirmed = confirm(
         `Restore Database from Backup?\n\n` +
@@ -3946,72 +4657,61 @@ function clearNotifications() {
   renderNotificationList();
 }
 
-// Request Immediate Sequential Sync on Windows POS from Web Admin
-async function requestImmediatePosSync() {
-  const btn = document.getElementById('btnRequestPosSync');
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Sending Sync Signal...</span>`;
-    lucide.createIcons();
-  }
-
-  if (!supabaseClient) {
-    showWebNotification("Cloud Offline", "Supabase cloud is not connected. Connect cloud to send sync signals.", "terminal");
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>⚡ Request Immediate POS Sync</span>`;
-      lucide.createIcons();
-    }
-    return;
-  }
-
+async function pushRemoteForceSyncCommand() {
+  if (!supabaseClient) return { ok: false, missingColumn: false, error: new Error("Cloud not connected") };
   try {
-    await fetchInitialCloudData();
-
     const { error } = await supabaseClient
       .from('terminals')
       .update({ pending_command: 'FORCE_SYNC' })
       .neq('terminal_id', '');
+    const msg = (error?.message || '').toLowerCase();
+    const missingColumn = !!(error && (msg.includes('pending_command') || msg.includes('schema cache') || error.code === 'PGRST204'));
+    return { ok: !error, missingColumn, error };
+  } catch (err) {
+    return { ok: false, missingColumn: false, error: err };
+  }
+}
 
-    if (error) {
-      const msg = (error.message || '').toLowerCase();
-      if (msg.includes('pending_command') || msg.includes('schema cache')) {
-        showLivePill("Cloud refreshed! Run SQL script in Settings to enable remote POS trigger.");
-        showWebNotification(
-          "SQL Update Needed for Remote Sync",
-          "Latest cloud data refreshed. To trigger Windows POS remotely, go to Settings > View SQL Setup Script and run it once in Supabase SQL Editor.",
-          "settings"
-        );
-      } else {
-        throw error;
-      }
-    } else {
+// Request Immediate Bi-Directional Cloud Sync & Refresh from Web Admin
+async function requestImmediatePosSync() {
+  setYellowSyncButtonsBusy(true);
+
+  if (!supabaseClient) {
+    showLivePill("Local mode — connect Supabase in Settings to sync POS");
+    showWebNotification("Cloud Offline", "Supabase cloud is not connected. Connect cloud in Settings to sync with Windows POS.", "terminal");
+    setYellowSyncButtonsBusy(false);
+    return;
+  }
+
+  try {
+    await fetchCloudData();
+    recalculateMetrics();
+    renderAllViews();
+
+    const { ok, missingColumn, error } = await pushRemoteForceSyncCommand();
+
+    if (ok) {
       showLivePill("Sync signal dispatched & cloud refreshed!");
-      showWebNotification("Sync Signal Sent", "Immediate sync command sent to Windows POS terminal. Sync starting in 1-2 seconds...", "terminal");
-    }
-
-    if (btn) {
-      btn.innerHTML = `<i data-lucide="check" class="w-3.5 h-3.5 text-emerald-400"></i><span>Signal Dispatched!</span>`;
-      lucide.createIcons();
-      setTimeout(() => {
-        btn.disabled = false;
-        btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>Request Immediate POS Sync</span>`;
-        lucide.createIcons();
-      }, 4000);
+      showWebNotification("Cloud & POS Synced", "Immediate bi-directional sync signal dispatched to Windows POS terminal and live cloud data refreshed.", "terminal");
+    } else if (missingColumn) {
+      showLivePill("Cloud synced! Windows POS auto-syncs every 8 seconds.");
+      showWebNotification("Cloud Data Refreshed", "Latest sales, stock, and terminals refreshed from Supabase. Windows POS auto-syncs every 8 seconds.", "terminal");
+    } else if (error) {
+      throw error;
     }
   } catch (err) {
-    console.error("Failed to send force sync signal:", err);
-    showWebNotification("Sync Request Failed", err.message || "Could not reach terminal cloud queue", "terminal");
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>Request Immediate POS Sync</span>`;
-      lucide.createIcons();
-    }
+    console.error("Failed to sync with cloud:", err);
+    showLivePill("Sync failed — check Cloud connection");
+    showWebNotification("Sync Request Failed", err.message || "Could not reach Supabase cloud database", "terminal");
+  } finally {
+    setYellowSyncButtonsBusy(false);
   }
 }
 
 // Prune Older Cloud Bills to Maintain Free Tier (< 500 MB) Limit
 async function pruneCloudBills() {
+  if (!verifyWebOwnerPin('prune older cloud bills from Supabase')) return;
+
   const days = parseInt(document.getElementById('cloudRetentionDays')?.value || '30', 10);
   const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
@@ -4124,6 +4824,15 @@ function setupEventListeners() {
       return;
     }
 
+    const duplicate = state.products.some(p =>
+      String(p.sku || '').trim().toLowerCase() === sku.toLowerCase() &&
+      String(p.sku || '').trim().toLowerCase() !== String(origSku || '').trim().toLowerCase()
+    );
+    if (duplicate) {
+      alert(`A product with SKU "${sku}" already exists in inventory. Use a unique SKU.`);
+      return;
+    }
+
     if (origSku) {
       const item = state.products.find(p => p.sku === origSku);
       if (item) {
@@ -4167,7 +4876,9 @@ function setupEventListeners() {
     saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
 
     if (supabaseClient) {
-      supabaseClient.from('items').upsert({
+      const minAlert = minStock;
+      const itemStatus = stock <= 0 ? 5 : (stock <= minAlert ? 4 : 0);
+      const upsertPayload = {
         sku,
         title: name,
         category,
@@ -4175,11 +4886,24 @@ function setupEventListeners() {
         purchase_cost: costPrice,
         target_resale_price: sellPrice,
         quantity: stock,
-        min_stock_alert: minStock,
+        min_stock_alert: minAlert,
+        status: itemStatus,
         updated_at: new Date().toISOString()
-      }, { onConflict: 'sku' }).then(() => {
-        console.log("Upserted item to Supabase:", sku);
-      }).catch(err => console.warn("Supabase upsert error:", err));
+      };
+
+      const renamePromise = (origSku && origSku !== sku)
+        ? supabaseClient.from('items').delete().eq('sku', origSku)
+        : Promise.resolve({ error: null });
+
+      renamePromise
+        .then(() => supabaseClient.from('items').upsert(upsertPayload, { onConflict: 'sku' }))
+        .then(({ error }) => {
+          if (error) console.warn("Supabase upsert error:", error);
+          else {
+            console.log("Upserted item to Supabase:", sku);
+            pushRemoteForceSyncCommand().catch(() => {});
+          }
+        }).catch(err => console.warn("Supabase upsert error:", err));
     }
 
     closeProductEditModal();
@@ -4196,13 +4920,48 @@ function setupEventListeners() {
   document.getElementById('editCostPrice')?.addEventListener('input', calculateLiveMargin);
   document.getElementById('editSellPrice')?.addEventListener('input', calculateLiveMargin);
 
+  async function uploadBillPhotoToStorage(dataUrl, txNumber) {
+    if (!supabaseClient || !dataUrl || !String(dataUrl).startsWith('data:image/')) {
+      return dataUrl || '';
+    }
+    try {
+      const match = String(dataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) return dataUrl;
+      const mimeType = match[1];
+      const ext = mimeType.includes('png') ? 'png' : 'jpg';
+      const byteString = atob(match[2]);
+      const bytes = new Uint8Array(byteString.length);
+      for (let i = 0; i < byteString.length; i++) {
+        bytes[i] = byteString.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: mimeType });
+      const safeName = String(txNumber || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const path = `bills/${new Date().toISOString().slice(0, 10)}/${safeName}-${Date.now()}.${ext}`;
+
+      const { error: uploadErr } = await supabaseClient.storage
+        .from('bill-receipts')
+        .upload(path, blob, { contentType: mimeType, upsert: true });
+
+      if (uploadErr) {
+        console.warn("Supabase storage bill upload warning:", uploadErr.message);
+        return dataUrl;
+      }
+
+      const { data: pub } = supabaseClient.storage.from('bill-receipts').getPublicUrl(path);
+      return pub?.publicUrl || dataUrl;
+    } catch (err) {
+      console.warn("Bill photo storage upload fallback to local DataURL:", err);
+      return dataUrl;
+    }
+  }
+
   // Purchase Log Form Submit
-  document.getElementById('purchaseLogForm')?.addEventListener('submit', (e) => {
+  document.getElementById('purchaseLogForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const supplier = document.getElementById('purchSupplier').value.trim();
     const invoiceNum = document.getElementById('purchInvoiceNum').value.trim();
     const sku = document.getElementById('purchProductSelect').value;
-    const qty = parseInt(document.getElementById('purchQuantity').value) || 0;
+    const qty = parseInt(document.getElementById('purchQuantity').value, 10) || 0;
     const unitCost = parseFloat(document.getElementById('purchUnitCost').value) || 0;
     const totalCost = qty * unitCost;
 
@@ -4211,24 +4970,30 @@ function setupEventListeners() {
       alert("Please select a valid product.");
       return;
     }
+    if (qty <= 0) {
+      alert("Please enter a purchase quantity greater than 0.");
+      return;
+    }
 
     const now = new Date();
     const dateStr = getLocalDateStr(now) + ' ' + now.toTimeString().slice(0, 5);
+    const txNumber = invoiceNum || `PUR-${Date.now()}`;
+    const rawPhotoData = pendingBillPhotoData;
     const newPurchase = {
       id: 'purch-' + Date.now(),
       date: dateStr,
-      invoiceNum,
+      invoiceNum: txNumber,
       supplier,
       itemSku: product.sku,
       itemName: product.name,
       quantity: qty,
       unitCost,
       totalCost,
-      photoData: pendingBillPhotoData
+      photoData: rawPhotoData
     };
 
     state.purchases.unshift(newPurchase);
-    product.stock += qty;
+    product.stock = (Number(product.stock) || 0) + qty;
     product.costPrice = unitCost;
 
     if (!product.priceHistory) product.priceHistory = [];
@@ -4242,31 +5007,116 @@ function setupEventListeners() {
     saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
     saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
 
-    if (supabaseClient) {
-      supabaseClient.from('transactions').insert({
-        transaction_number: invoiceNum || `PUR-${Date.now()}`,
-        type: 'PURCHASE',
-        item_sku: product.sku,
-        item_title: product.name,
-        contact_name: supplier,
-        amount: totalCost,
-        total_amount: totalCost,
-        payment_method: 'Cash',
-        proof_image_path: pendingBillPhotoData || '',
-        notes: `Wholesale Inward: +${qty} ${product.unit}`
-      }).then(() => {
-        supabaseClient.from('items').update({
-          quantity: product.stock,
-          purchase_cost: unitCost,
-          updated_at: new Date().toISOString()
-        }).eq('sku', product.sku);
-      }).catch(err => console.warn("Supabase purchase log error:", err));
-    }
-
     closePurchaseModal();
     renderAllViews();
-    showLivePill(`Restocked ${qty} ${product.unit} of ${product.name}!`);
-    showWebNotification('Inward Stock Recorded', `+${qty} ${product.name} from ${supplier} (${formatCurrency(totalCost)})`, 'inventory', invoiceNum);
+
+    let cloudSynced = false;
+    let cloudErrMsg = '';
+    if (supabaseClient) {
+      try {
+        const photoUrl = await uploadBillPhotoToStorage(rawPhotoData, txNumber);
+        if (photoUrl && photoUrl !== rawPhotoData) {
+          newPurchase.photoData = photoUrl;
+          saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
+        }
+
+        const { data: rpcRows, error: rpcErr } = await supabaseClient.rpc('adjust_item_stock', {
+          p_sku: product.sku,
+          p_delta: qty,
+          p_purchase_cost: unitCost,
+          p_resale_price: product.sellPrice
+        });
+
+        if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+          const newCloudQty = Number(rpcRows[0].new_quantity);
+          if (!isNaN(newCloudQty)) {
+            product.stock = newCloudQty;
+            saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
+            renderAllViews();
+          }
+          cloudSynced = true;
+          await pushRemoteForceSyncCommand().catch(() => {});
+        } else {
+          // Fallback: fetch latest stock row from Supabase before adding qty to minimize concurrent overwrite risk
+          const { data: freshRow } = await supabaseClient
+            .from('items')
+            .select('quantity')
+            .eq('sku', product.sku)
+            .maybeSingle();
+
+          const baseStock = freshRow && freshRow.quantity != null
+            ? Number(freshRow.quantity)
+            : Math.max(0, (Number(product.stock) || 0) - qty);
+          const updatedStock = Math.max(0, baseStock + qty);
+          product.stock = updatedStock;
+
+          const minAlert = product.minStock != null ? Number(product.minStock) : 10;
+          const itemStatus = updatedStock <= 0 ? 5 : (updatedStock <= minAlert ? 4 : 0);
+          const { error: itemErr } = await supabaseClient.from('items').upsert({
+            sku: product.sku,
+            title: product.name,
+            category: product.category || 'General',
+            unit: product.unit || 'Pcs',
+            purchase_cost: unitCost,
+            target_resale_price: product.sellPrice,
+            quantity: updatedStock,
+            min_stock_alert: minAlert,
+            status: itemStatus,
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'sku' });
+
+          if (itemErr) {
+            cloudErrMsg = itemErr.message || 'Item stock update rejected';
+            console.warn("Supabase item restock upsert error:", itemErr);
+          } else {
+            saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
+            renderAllViews();
+            cloudSynced = true;
+            await pushRemoteForceSyncCommand().catch(() => {});
+          }
+        }
+
+        const lineItemsJson = JSON.stringify([{
+          Sku: product.sku,
+          Title: product.name,
+          Unit: product.unit || 'Pcs',
+          Quantity: qty,
+          UnitCost: unitCost,
+          UnitPrice: product.sellPrice,
+          LineTotal: totalCost
+        }]);
+
+        const { error: txErr } = await supabaseClient.from('transactions').insert({
+          transaction_number: txNumber,
+          type: 'PURCHASE',
+          item_sku: product.sku,
+          item_title: product.name,
+          contact_name: supplier,
+          amount: totalCost,
+          total_amount: totalCost,
+          payment_method: 'Cash',
+          line_items_json: lineItemsJson,
+          proof_image_path: photoUrl || '',
+          notes: `Wholesale Inward: +${qty} ${product.unit}`,
+          synced_by: 'WEB-ADMIN'
+        });
+
+        if (txErr) {
+          console.warn("Supabase purchase transaction insert warning:", txErr);
+        }
+      } catch (err) {
+        cloudErrMsg = err.message || 'Cloud sync error';
+        console.warn("Supabase purchase log error:", err);
+      }
+    }
+
+    if (supabaseClient && !cloudSynced) {
+      showLivePill(`Saved locally, cloud error: ${cloudErrMsg}`);
+      showWebNotification('Stock Saved Locally Only', `+${qty} ${product.name} failed to push to Supabase: ${cloudErrMsg}`, 'inventory', txNumber);
+    } else {
+      showLivePill(cloudSynced ? `Restocked +${qty} ${product.name} & synced to POS!` : `Restocked ${qty} ${product.unit} of ${product.name}!`);
+      showWebNotification('Inward Stock Recorded', `+${qty} ${product.name} (New Stock: ${product.stock}) from ${supplier} (${formatCurrency(totalCost)})`, 'inventory', txNumber);
+    }
   });
 
   document.getElementById('purchQuantity')?.addEventListener('input', calculatePurchaseTotal);
@@ -4326,6 +5176,93 @@ function setupEventListeners() {
   document.getElementById('terminalSearch')?.addEventListener('input', renderTerminalCards);
   document.getElementById('terminalStatusFilter')?.addEventListener('change', renderTerminalCards);
   document.getElementById('terminalSortSelect')?.addEventListener('change', renderTerminalCards);
+
+  // Seasonal Promotions Listeners & Form Submit
+  document.getElementById('promoSearch')?.addEventListener('input', renderPromotionsView);
+  document.getElementById('promoStatusFilter')?.addEventListener('change', renderPromotionsView);
+  document.getElementById('promoScopeType')?.addEventListener('change', () => {
+    const origCode = document.getElementById('promoEditOrigCode')?.value;
+    const existing = origCode ? (state.promotions || []).find(p => p.code === origCode) : null;
+    populatePromoTargetChecklist(existing?.targetValues || '');
+  });
+  document.getElementById('promoEditForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const origCode = document.getElementById('promoEditOrigCode')?.value || '';
+    const name = document.getElementById('promoName')?.value.trim() || '';
+    const discountType = document.getElementById('promoDiscType')?.value || 'PERCENT';
+    const discountValue = parseFloat(document.getElementById('promoDiscValue')?.value) || 0;
+    const startDate = document.getElementById('promoStartDate')?.value || getLocalDateStr(new Date());
+    const endDate = document.getElementById('promoEndDate')?.value || startDate;
+    const scopeType = document.getElementById('promoScopeType')?.value || 'SKU';
+    const isActive = document.getElementById('promoIsActive')?.checked !== false;
+
+    if (!name) {
+      alert("Campaign name is required.");
+      return;
+    }
+    if (discountValue <= 0 || (discountType === 'PERCENT' && discountValue > 100)) {
+      alert(discountType === 'PERCENT' ? "Enter a percentage between 0.01 and 100." : "Enter a discount value greater than 0.");
+      return;
+    }
+    if (endDate < startDate) {
+      alert("End Date must be on or after Start Date.");
+      return;
+    }
+
+    const targets = scopeType === 'ALL'
+      ? []
+      : Array.from(document.querySelectorAll('#promoTargetsChecklist .promo-target-chk:checked')).map(el => el.value);
+    if (scopeType !== 'ALL' && targets.length === 0) {
+      alert("Select at least one product or category for this campaign.");
+      return;
+    }
+
+    const code = origCode || `PROMO-${Date.now().toString(36).toUpperCase()}`;
+    const promoObj = {
+      code,
+      name,
+      scopeType,
+      targetValues: targets.join(','),
+      discountType,
+      discountValue,
+      startDate,
+      endDate,
+      isActive,
+      updatedAt: new Date().toISOString()
+    };
+
+    const idx = (state.promotions || []).findIndex(p => p.code === code);
+    if (idx >= 0) state.promotions[idx] = promoObj;
+    else state.promotions.unshift(promoObj);
+
+    saveStoredItem(STORAGE_KEYS.PROMOTIONS, state.promotions);
+
+    if (supabaseClient) {
+      supabaseClient.from('promotions').upsert({
+        code: promoObj.code,
+        name: promoObj.name,
+        scope_type: promoObj.scopeType,
+        target_values: promoObj.targetValues,
+        discount_type: promoObj.discountType,
+        discount_value: promoObj.discountValue,
+        start_date: promoObj.startDate,
+        end_date: promoObj.endDate,
+        is_active: promoObj.isActive,
+        updated_at: promoObj.updatedAt
+      }, { onConflict: 'code' }).then(({ error }) => {
+        if (error) {
+          console.warn("Supabase promo upsert warning:", error);
+          showWebNotification('Cloud Sync Warning', `Saved "${promoObj.name}" locally, but cloud sync returned: ${error.message}`, 'inventory');
+        } else {
+          pushRemoteForceSyncCommand().catch(() => {});
+        }
+      }).catch(err => console.warn("Supabase promo upsert error:", err));
+    }
+
+    closePromoModal();
+    renderAllViews();
+    showLivePill(`Saved seasonal offer: ${promoObj.name}`);
+  });
 
   // Refresh Button
   document.getElementById('refreshDataBtn')?.addEventListener('click', () => {

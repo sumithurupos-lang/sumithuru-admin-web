@@ -133,6 +133,12 @@
         <span id="badgeLowStock" class="sidebar-text ml-auto filter-pill-yellow text-[10px] font-black py-0.5 px-2 rounded-full shadow-sm">+2 Low</span>
       </a>
 
+      <a href="#promotions" data-tab="promotions" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
+        <i data-lucide="zap" class="w-4 h-4 flex-shrink-0 text-amber-400"></i>
+        <span class="sidebar-text">Seasonal Promos</span>
+        <span id="badgeActivePromos" class="sidebar-text ml-auto hidden px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">0 Live</span>
+      </a>
+
       <a href="#buying" data-tab="buying" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
         <i data-lucide="truck" class="w-4 h-4 flex-shrink-0 text-slate-400"></i>
         <span class="sidebar-text">Purchases & Bills</span>
@@ -530,6 +536,45 @@
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB: SEASONAL PROMOS & SPECIAL ITEM OFFERS ================= -->
+      <section id="tab-promotions" class="tab-pane hidden space-y-5">
+        <div class="smart-sticky-bar space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-extrabold text-white">Seasonal Offers & Special Item Discounts</h3>
+                <span id="promotionsCountPill" class="badge-pill-neutral font-bold text-[11px]">0 Campaigns</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-0.5">Schedule time-limited % off, fixed amount off, or special promo prices synced to all POS counters</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <button onclick="openPromoModal(null)" class="btn-primary text-xs flex-1 sm:flex-none justify-center">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>New Seasonal Offer</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row gap-3">
+            <div class="relative flex-1">
+              <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-slate-400"></i>
+              <input type="text" id="promoSearch" placeholder="Search by campaign name, code, SKU, or category..." class="form-input-modern pl-10 text-xs">
+            </div>
+            <select id="promoStatusFilter" class="form-input-modern text-xs sm:w-48">
+              <option value="ALL">All Campaigns</option>
+              <option value="LIVE">Live Today</option>
+              <option value="SCHEDULED">Scheduled Upcoming</option>
+              <option value="INACTIVE">Paused / Expired</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="promotionsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <!-- Populated dynamically via renderPromotionsView() -->
         </div>
       </section>
 
@@ -1671,7 +1716,7 @@
     </div>
   </div>
 
-  <!-- ================= MODAL: INWARD PURCHASE / BUY BILL HTML VOUCHER ================= -->
+  <!-- ================= MODAL: INWARD PURCHASE / BUY BILL HTML BILL ================= -->
   <div id="purchaseVoucherModal" class="fixed inset-0 z-50 modal-backdrop hidden items-center justify-center p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-750 w-full max-w-lg rounded-xl shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]">
       <!-- Header -->
@@ -1681,7 +1726,7 @@
             <i data-lucide="file-text" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="text-xs font-bold text-white uppercase tracking-wider">Inward Goods Receipt Voucher</h3>
+            <h3 class="text-xs font-bold text-white uppercase tracking-wider">Inward Goods Receipt Bill</h3>
             <p id="pvModalDate" class="text-[11px] text-slate-400 font-mono"></p>
           </div>
         </div>
@@ -1690,7 +1735,7 @@
         </button>
       </div>
 
-      <!-- Voucher Body (Dark Slate Modern UI) -->
+      <!-- Bill Body (Dark Slate Modern UI) -->
       <div class="p-5 space-y-4 overflow-y-auto scrollbar-thin text-xs">
         <!-- Store & Supplier Banner -->
         <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
@@ -1753,7 +1798,7 @@
       <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex items-center justify-between">
         <button onclick="window.print()" type="button" class="btn-secondary text-xs">
           <i data-lucide="printer" class="w-3.5 h-3.5"></i>
-          <span>Print Voucher</span>
+          <span>Print Bill</span>
         </button>
         <button onclick="closePurchaseVoucherModal()" type="button" class="btn-primary text-xs">
           Close
@@ -1786,7 +1831,7 @@
     </div>
   </div>
 
-  <!-- ================= MODAL: SALES RECEIPT HTML VOUCHER ================= -->
+  <!-- ================= MODAL: SALES RECEIPT HTML BILL ================= -->
   <div id="receiptModal" class="fixed inset-0 z-50 modal-backdrop hidden items-center justify-center p-4 overflow-y-auto" onclick="closeReceiptModal()">
     <div class="bg-slate-900 border border-slate-750 w-full max-w-lg rounded-xl shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]" onclick="event.stopPropagation()">
       <!-- Header -->
@@ -1796,7 +1841,7 @@
             <i data-lucide="receipt" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="text-xs font-bold text-white uppercase tracking-wider">Sales Receipt Voucher</h3>
+            <h3 class="text-xs font-bold text-white uppercase tracking-wider">Sales Receipt Bill</h3>
             <p id="modalDate" class="text-[11px] text-slate-400 font-mono">2026-12-04 • Counter Receipt</p>
           </div>
         </div>
@@ -1805,7 +1850,7 @@
         </button>
       </div>
 
-      <!-- Voucher Body (Dark Slate Modern UI matching Inward Voucher) -->
+      <!-- Bill Body (Dark Slate Modern UI matching Inward Bill) -->
       <div class="p-5 space-y-4 overflow-y-auto scrollbar-thin text-xs">
         <!-- Customer & Invoice Banner -->
         <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
@@ -1842,11 +1887,15 @@
         <!-- Totals & Payment Summary -->
         <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 font-mono">
           <div class="flex justify-between text-slate-400 text-xs">
-            <span>Subtotal:</span>
+            <span id="modalSubtotalLabel">Subtotal:</span>
             <span id="modalSubtotal" class="text-slate-200">Rs. 0</span>
           </div>
-          <div class="flex justify-between text-slate-400 text-xs">
-            <span>Discount:</span>
+          <div id="modalItemPromoRow" class="hidden flex justify-between text-amber-400 text-xs">
+            <span>Seasonal Item Promos:</span>
+            <span id="modalItemPromoDisc">-Rs. 0</span>
+          </div>
+          <div id="modalBillDiscRow" class="flex justify-between text-slate-400 text-xs">
+            <span id="modalDiscountLabel">Total Discounted:</span>
             <span id="modalDiscount" class="text-amber-400">Rs. 0</span>
           </div>
           <div class="flex justify-between text-slate-400 text-xs">
@@ -1880,7 +1929,7 @@
       <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex items-center justify-between">
         <button onclick="window.print()" type="button" class="btn-secondary text-xs">
           <i data-lucide="printer" class="w-3.5 h-3.5"></i>
-          <span>Print Voucher</span>
+          <span>Print Bill</span>
         </button>
         <button onclick="closeReceiptModal()" type="button" class="btn-primary text-xs">
           Close
@@ -1927,7 +1976,87 @@
     </div>
   </div>
 
+  <!-- ================= MODAL: SEASONAL PROMOTION CREATE / EDIT ================= -->
+  <div id="promoEditModal" class="fixed inset-0 z-50 modal-backdrop hidden items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-750 w-full max-w-lg rounded-xl shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900">
+        <h3 id="promoModalTitle" class="text-sm font-semibold text-white flex items-center gap-2">
+          <i data-lucide="zap" class="w-4 h-4 text-amber-400"></i>
+          <span>New Seasonal Offer</span>
+        </h3>
+        <button onclick="closePromoModal()" class="text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="promoEditForm" class="p-5 space-y-4 overflow-y-auto scrollbar-thin">
+        <input type="hidden" id="promoEditOrigCode">
+
+        <div>
+          <label class="form-label">Campaign / Seasonal Offer Name *</label>
+          <input type="text" id="promoName" required placeholder="e.g., Avurudu 15% Off Treats, Weekend Milk Deal" class="form-input text-xs">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="form-label">Discount Type *</label>
+            <select id="promoDiscType" class="form-input text-xs">
+              <option value="PERCENT">Percentage Off (%)</option>
+              <option value="FIXED_OFF">Fixed Amount Off (LKR)</option>
+              <option value="FIXED_PRICE">Special Promo Price (LKR)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label">Offer Value *</label>
+            <input type="number" step="0.01" min="0.01" id="promoDiscValue" required placeholder="15" class="form-input text-xs font-mono">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="form-label">Start Date *</label>
+            <input type="date" id="promoStartDate" required class="form-input text-xs font-mono">
+          </div>
+          <div>
+            <label class="form-label">End Date *</label>
+            <input type="date" id="promoEndDate" required class="form-input text-xs font-mono">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 items-end">
+          <div>
+            <label class="form-label">Applies To *</label>
+            <select id="promoScopeType" class="form-input text-xs">
+              <option value="SKU">Specific Products (SKUs)</option>
+              <option value="CATEGORY">Entire Category</option>
+              <option value="ALL">All Store Items</option>
+            </select>
+          </div>
+          <label class="flex items-center gap-2 p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" id="promoIsActive" checked class="rounded border-slate-600 text-blue-600">
+            <span>Campaign Enabled</span>
+          </label>
+        </div>
+
+        <div id="promoTargetsWrapper">
+          <label id="promoTargetsLabel" class="form-label">Select Products *</label>
+          <div id="promoTargetsChecklist" class="max-h-44 overflow-y-auto p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 text-xs scrollbar-thin"></div>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+          <button type="button" id="btnDeletePromo" onclick="deleteCurrentPromo()" class="hidden px-3 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-medium transition">
+            Delete Offer
+          </button>
+          <div class="flex items-center gap-2 ml-auto">
+            <button type="button" onclick="closePromoModal()" class="btn-secondary text-xs">Cancel</button>
+            <button type="submit" class="btn-primary text-xs">Save Offer & Sync</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Scripts -->
-  <script src="app.js?v=6.5"></script>
+  <script src="app.js?v=7.1"></script>
 </body>
 </html>
