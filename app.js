@@ -120,6 +120,16 @@ function applyWebTheme(paletteKey, modeVal, persist = false) {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', mode === 'light' ? def.lightBg : def.darkBg);
 
+  // Dynamically recolor the browser tab SE favicon to match the active theme
+  const cs = getComputedStyle(document.documentElement);
+  const accHex = (cs.getPropertyValue('--accent') || '').trim() || def.accent || '#E8A33D';
+  const onAccHex = (cs.getPropertyValue('--on-accent') || '').trim() || (mode === 'light' ? '#FFFFFF' : '#111111');
+  const iconLink = document.querySelector('link[rel="icon"]');
+  if (iconLink) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="16" fill="${accHex}"/><text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" font-family="sans-serif" font-size="50" font-weight="bold" fill="${onAccHex}">SE</text></svg>`;
+    iconLink.setAttribute('href', 'data:image/svg+xml,' + encodeURIComponent(svg));
+  }
+
   if (persist) {
     localStorage.setItem(STORAGE_KEYS.THEME, JSON.stringify({ palette, mode }));
     hasUnsavedWebThemePreview = false;
@@ -6370,12 +6380,54 @@ const WEB_DRIVE_KEY = 'cloudpos_drive_config';
 let webDriveAccessToken = '';
 let webDriveTokenExpiry = 0;
 
-// Never hardcode OAuth secrets in source; user enters & saves them after signing in.
+// Never hardcode plaintext OAuth secrets in source; encrypted vault unlocks only on valid password sign-in.
 const DEFAULT_WEB_DRIVE_CONFIG = {
   clientId: '',
   clientSecret: '',
   refreshToken: ''
 };
+
+const WEB_DRIVE_VAULT = {
+  salt: 'hpgd4ou6+nYisF0Chu7wjQ==',
+  iv: 'Kc+Tao3IsMKjN/bk',
+  data: '819dgusSlPym6p6qLeEUTzRM6ndzBLVLTXvP56lTbwJ1LnRaKnGZarKDS/kTLq8tS+9zXHI+lAmfvcA48Xv/udQRlEOy8D9/UOgGKmpV/VQpLr3667R+YlQek1rjL0HTvVrsOF8513K3vgGyYGYodWY3IwwYDJHmQ06rck9GjCl89Y7Emim4qsL5YW3mruxuP+BNxbMlWy3n2zLT0hCG01AI81KR3lqsvIEuV0WVnflLW02zTlOLmyUZnyGtYsM/vX3+UnfQWcwiG3qI35cg08R7sXK8BLnOaDgqX1UfqZnKcBFAk6HNwernjlwxttyRMifWap8c68c8VlUTsrIQX/pTlrWuehTArQlQaHr2sFAcpH+CgR53n/0uM2TlP6dPljQSTnp4aGoXg8qU'
+};
+
+async function unlockDriveVaultWithPassword(password) {
+  try {
+    const existing = JSON.parse(localStorage.getItem(WEB_DRIVE_KEY) || '{}') || {};
+    if (existing.clientId && existing.clientSecret && existing.refreshToken) return true;
+    if (!window.crypto || !crypto.subtle) return false;
+    const b64ToBytes = (b64) => Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+    const keyMat = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(String(password)),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: b64ToBytes(WEB_DRIVE_VAULT.salt), iterations: 100000, hash: 'SHA-256' },
+      keyMat,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: b64ToBytes(WEB_DRIVE_VAULT.iv) },
+      aesKey,
+      b64ToBytes(WEB_DRIVE_VAULT.data)
+    );
+    const cfg = JSON.parse(new TextDecoder().decode(plainBuf));
+    if (cfg && cfg.clientId && cfg.clientSecret && cfg.refreshToken) {
+      localStorage.setItem(WEB_DRIVE_KEY, JSON.stringify(cfg));
+      return true;
+    }
+  } catch (e) {
+    console.warn('Drive vault unlock failed:', e);
+  }
+  return false;
+}
 
 function isWebSessionSignedIn() {
   try {
@@ -7127,6 +7179,30 @@ function extractWebBarcodeOrQrPayload(raw) {
   return s;
 }
 
+function selectPurchaseProductByBarcode(query, exactAlert = false) {
+  const q = String(query || '').trim().toLowerCase();
+  const select = document.getElementById('purchProductSelect');
+  if (!select || !q) return false;
+
+  const opts = Array.from(select.options);
+  const exact = opts.find(o => String(o.value || '').toLowerCase() === q);
+  const partial = exact || opts.find(o => String(o.value || '').toLowerCase().includes(q) || String(o.textContent || '').toLowerCase().includes(q));
+  if (partial) {
+    select.value = partial.value;
+    const costInput = document.getElementById('purchUnitCost');
+    if (costInput && partial.getAttribute('data-cost')) {
+      costInput.value = partial.getAttribute('data-cost');
+      if (typeof calculatePurchaseTotal === 'function') calculatePurchaseTotal();
+    }
+    if (exactAlert) showLivePill(`Selected: ${partial.textContent}`);
+    return true;
+  }
+  if (exactAlert) {
+    appAlert(`Product with barcode "${query}" not found in inventory.`, 'Not Found');
+  }
+  return false;
+}
+
 let _hidBuf = '';
 let _hidLastKeyMs = 0;
 
@@ -7215,6 +7291,29 @@ document.addEventListener('keydown', (e) => {
     if (_hidBuf.length >= 4) {
       const code = extractWebBarcodeOrQrPayload(_hidBuf);
       _hidBuf = '';
+
+      // Route HID scans inside open Purchase or Product Edit modals
+      const purchModal = document.getElementById('purchaseModal');
+      if (purchModal && !purchModal.classList.contains('hidden')) {
+        e.preventDefault();
+        const searchEl = document.getElementById('purchBarcodeSearch');
+        if (searchEl) searchEl.value = code;
+        selectPurchaseProductByBarcode(code, true);
+        return;
+      }
+      const editModal = document.getElementById('productEditModal');
+      if (editModal && !editModal.classList.contains('hidden')) {
+        e.preventDefault();
+        const skuEl = document.getElementById('editSku');
+        if (skuEl) {
+          skuEl.value = code;
+          skuEl.focus();
+          if (typeof renderWebBarcodePreview === 'function') renderWebBarcodePreview();
+          showLivePill(`Barcode Scanned: ${code}`);
+        }
+        return;
+      }
+
       const tabSearchMap = {
         pos: 'webPosSearchInput',
         inventory: 'inventorySearch',
@@ -7690,6 +7789,7 @@ async function submitWebSignIn(event) {
   if (errEl) errEl.classList.add('hidden');
   if (input) input.value = '';
   try { sessionStorage.setItem('cloudpos_web_signed_in', '1'); } catch {}
+  await unlockDriveVaultWithPassword(entered);
   unlockWebSessionAndCloudServices();
   showLivePill('Signed in — Cloud & Drive credentials unlocked');
 }
