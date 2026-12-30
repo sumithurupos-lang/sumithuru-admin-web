@@ -50,6 +50,15 @@
   --accent-hover: #F0B65C;
   --accent-pressed: #C98A25;
   --on-accent: #1A1408;
+  --success: #E8A33D;
+  --warning: #F0B65C;
+  --danger: #F3EFE8;
+  --on-danger: #161513;
+  --info: #E8A33D;
+  --success-surface: rgba(232, 163, 61, 0.14);
+  --warning-surface: rgba(240, 182, 92, 0.14);
+  --danger-surface: #292623;
+  --info-surface: rgba(232, 163, 61, 0.14);
 }
 [data-theme="graphite"][data-mode="light"] {
   --bg: #F6F3EE;
@@ -62,6 +71,15 @@
   --accent-hover: #BF7A12;
   --accent-pressed: #9F650C;
   --on-accent: #1A1408;
+  --success: #9F650C;
+  --warning: #BF7A12;
+  --danger: #1F1B16;
+  --on-danger: #FFFFFF;
+  --info: #9F650C;
+  --success-surface: rgba(209, 138, 26, 0.12);
+  --warning-surface: rgba(191, 122, 18, 0.12);
+  --danger-surface: #EFEAE2;
+  --info-surface: rgba(209, 138, 26, 0.12);
 }
 
 /* ================= 2. FOREST ================= */
@@ -76,6 +94,15 @@
   --accent-hover: #52B183;
   --accent-pressed: #2F7E57;
   --on-accent: #07140D;
+  --success: #52B183;
+  --warning: #3E9B6E;
+  --danger: #EAF0EA;
+  --on-danger: #101512;
+  --info: #52B183;
+  --success-surface: rgba(62, 155, 110, 0.14);
+  --warning-surface: rgba(62, 155, 110, 0.14);
+  --danger-surface: #202A24;
+  --info-surface: rgba(62, 155, 110, 0.14);
 }
 [data-theme="forest"][data-mode="light"] {
   --bg: #F3F5F1;
@@ -88,6 +115,15 @@
   --accent-hover: #276B49;
   --accent-pressed: #1F5839;
   --on-accent: #FFFFFF;
+  --success: #1F5839;
+  --warning: #276B49;
+  --danger: #17201A;
+  --on-danger: #FFFFFF;
+  --info: #2F7E57;
+  --success-surface: rgba(47, 126, 87, 0.10);
+  --warning-surface: rgba(47, 126, 87, 0.10);
+  --danger-surface: #E9EEE7;
+  --info-surface: rgba(47, 126, 87, 0.10);
 }
 
 /* ================= 3. HARBOR BLUE ================= */
@@ -102,6 +138,15 @@
   --accent-hover: #64A0CD;
   --accent-pressed: #3A729C;
   --on-accent: #06121A;
+  --success: #64A0CD;
+  --warning: #4C8DBE;
+  --danger: #E8EEF2;
+  --on-danger: #0F1418;
+  --info: #64A0CD;
+  --success-surface: rgba(76, 141, 190, 0.14);
+  --warning-surface: rgba(76, 141, 190, 0.14);
+  --danger-surface: #1F2830;
+  --info-surface: rgba(76, 141, 190, 0.14);
 }
 [data-theme="harbor-blue"][data-mode="light"] {
   --bg: #F2F5F7;
@@ -114,6 +159,15 @@
   --accent-hover: #235B85;
   --accent-pressed: #1B4A6D;
   --on-accent: #FFFFFF;
+  --success: #1B4A6D;
+  --warning: #235B85;
+  --danger: #131C23;
+  --on-danger: #FFFFFF;
+  --info: #2A6A9A;
+  --success-surface: rgba(42, 106, 154, 0.10);
+  --warning-surface: rgba(42, 106, 154, 0.10);
+  --danger-surface: #E8EDF1;
+  --info-surface: rgba(42, 106, 154, 0.10);
 }
 
 /* ================= 4. TERRACOTTA ================= */
@@ -128,6 +182,15 @@
   --accent-hover: #E27F61;
   --accent-pressed: #B5533A;
   --on-accent: #1A0A05;
+  --success: #E27F61;
+  --warning: #D5694A;
+  --danger: #F2EAE6;
+  --on-danger: #181413;
+  --info: #E27F61;
+  --success-surface: rgba(213, 105, 74, 0.14);
+  --warning-surface: rgba(213, 105, 74, 0.14);
+  --danger-surface: #2B2421;
+  --info-surface: rgba(213, 105, 74, 0.14);
 }
 [data-theme="terracotta"][data-mode="light"] {
   --bg: #F7F2EF;
@@ -140,6 +203,15 @@
   --accent-hover: #9E4630;
   --accent-pressed: #833925;
   --on-accent: #FFFFFF;
+  --success: #833925;
+  --warning: #9E4630;
+  --danger: #221A16;
+  --on-danger: #FFFFFF;
+  --info: #B5533A;
+  --success-surface: rgba(181, 83, 58, 0.10);
+  --warning-surface: rgba(181, 83, 58, 0.10);
+  --danger-surface: #EFE6E1;
+  --info-surface: rgba(181, 83, 58, 0.10);
 }
 
 /* ================= 5. TEAL SIGNAL ================= */
@@ -154,6 +226,15 @@
   --accent-hover: #45C6B7;
   --accent-pressed: #1F9487;
   --on-accent: #03120F;
+  --success: #45C6B7;
+  --warning: #2BB3A3;
+  --danger: #E6F0EE;
+  --on-danger: #0F1615;
+  --info: #45C6B7;
+  --success-surface: rgba(43, 179, 163, 0.14);
+  --warning-surface: rgba(43, 179, 163, 0.14);
+  --danger-surface: #1F2D2B;
+  --info-surface: rgba(43, 179, 163, 0.14);
 }
 [data-theme="teal-signal"][data-mode="light"] {
   --bg: #F1F6F5;
@@ -166,6 +247,15 @@
   --accent-hover: #106359;
   --accent-pressed: #0C4F47;
   --on-accent: #FFFFFF;
+  --success: #0C4F47;
+  --warning: #106359;
+  --danger: #12201E;
+  --on-danger: #FFFFFF;
+  --info: #14786D;
+  --success-surface: rgba(20, 120, 109, 0.10);
+  --warning-surface: rgba(20, 120, 109, 0.10);
+  --danger-surface: #E6EFEE;
+  --info-surface: rgba(20, 120, 109, 0.10);
 }
 
 /* ================= 6. MONO INK ================= */
@@ -690,10 +780,15 @@ html[data-theme] .bg-slate-950\/40,
 html[data-theme] .bg-slate-950\/60,
 html[data-theme] .bg-slate-950\/70,
 html[data-theme] .bg-slate-950\/80,
+html[data-theme] .bg-slate-950\/95,
 html[data-theme] .bg-black\/40 {
   background-color: var(--bg) !important;
 }
 html[data-theme] .bg-slate-900,
+html[data-theme] .bg-slate-900\/50,
+html[data-theme] .bg-slate-900\/60,
+html[data-theme] .bg-slate-900\/70,
+html[data-theme] .bg-slate-900\/80,
 html[data-theme] .bg-slate-900\/90,
 html[data-theme] .bg-slate-900\/95,
 html[data-theme] .bg-slate-850,
@@ -747,6 +842,18 @@ html[data-theme] .nav-item.bg-blue-600,
 html[data-theme] .nav-item.bg-blue-600 * {
   color: var(--on-accent) !important;
 }
+html[data-theme] .nav-item.is-active #badgeLowStock,
+html[data-theme] .nav-item.is-active #badgeActivePromos,
+html[data-theme] .nav-item.is-active #badgeBuyingCount,
+html[data-theme] .nav-item.is-active #badgeActiveTerminals,
+html[data-theme] .nav-item.bg-blue-600 #badgeLowStock,
+html[data-theme] .nav-item.bg-blue-600 #badgeActivePromos,
+html[data-theme] .nav-item.bg-blue-600 #badgeBuyingCount,
+html[data-theme] .nav-item.bg-blue-600 #badgeActiveTerminals {
+  background-color: var(--surface-raised) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+}
 html[data-theme] .text-slate-300,
 html[data-theme] .text-slate-400,
 html[data-theme] .text-slate-500,
@@ -781,7 +888,11 @@ html[data-theme] .text-emerald-400,
 html[data-theme] .text-emerald-300 {
   color: var(--success) !important;
 }
+html[data-theme] .bg-emerald-400 {
+  background-color: var(--success) !important;
+}
 html[data-theme] .bg-emerald-500\/15,
+html[data-theme] .bg-emerald-500\/20,
 html[data-theme] .bg-emerald-500\/10 {
   background-color: var(--success-surface) !important;
 }
@@ -794,7 +905,11 @@ html[data-theme] .text-amber-300,
 html[data-theme] .text-amber-900 {
   color: var(--warning) !important;
 }
+html[data-theme] .bg-amber-400 {
+  background-color: var(--warning) !important;
+}
 html[data-theme] .bg-amber-500\/10,
+html[data-theme] .bg-amber-500\/15,
 html[data-theme] .bg-amber-500\/20 {
   background-color: var(--warning-surface) !important;
 }
@@ -802,10 +917,17 @@ html[data-theme] .border-amber-500\/30 {
   border-color: var(--warning) !important;
 }
 html[data-theme] .text-rose-400,
+html[data-theme] .text-rose-300,
 html[data-theme] .text-red-400 {
   color: var(--danger) !important;
 }
+html[data-theme] .bg-rose-400 {
+  background-color: var(--danger) !important;
+}
 html[data-theme] .bg-rose-500\/10,
+html[data-theme] .bg-rose-500\/15,
+html[data-theme] .bg-rose-950\/30,
+html[data-theme] .hover\:bg-rose-950\/30:hover,
 html[data-theme] .bg-red-500\/10 {
   background-color: var(--danger-surface) !important;
 }
@@ -813,13 +935,17 @@ html[data-theme] .bg-red-500 {
   background-color: var(--accent) !important;
   color: var(--on-accent) !important;
 }
-html[data-theme] .border-rose-500\/30 {
+html[data-theme] .border-rose-500\/30,
+html[data-theme] .border-rose-900\/50 {
   border-color: var(--danger) !important;
 }
-html[data-theme] .text-blue-300 {
+html[data-theme] .text-blue-300,
+html[data-theme] .text-sky-300,
+html[data-theme] .text-indigo-400 {
   color: var(--info) !important;
 }
-html[data-theme] .bg-blue-500\/10 {
+html[data-theme] .bg-blue-500\/10,
+html[data-theme] .bg-blue-500\/20 {
   background-color: var(--info-surface) !important;
 }
 html[data-theme] .border-blue-500\/20 {

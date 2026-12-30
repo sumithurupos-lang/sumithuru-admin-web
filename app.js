@@ -1951,14 +1951,55 @@ function closeOwnerProfileModal() {
 }
 
 function getChartPaletteColors() {
+  const theme = document.documentElement.getAttribute('data-theme') || '';
+  const mode = document.documentElement.getAttribute('data-mode') || 'dark';
+  if (theme === 'mono-ink') {
+    return mode === 'light'
+      ? ['#111113', '#484852', '#737380', '#9E9EA8', '#2C2C34', '#C4C4CE']
+      : ['#F4F4F5', '#B4B4BE', '#82828E', '#585862', '#D4D4DC', '#3E3E46'];
+  }
   return [
     getThemeCssVar('--accent', '#E8A33D'),
-    getThemeCssVar('--success', '#3FB27F'),
-    getThemeCssVar('--info', '#5AA9E6'),
-    getThemeCssVar('--warning', '#E0A030'),
-    getThemeCssVar('--danger', '#F06860'),
-    getThemeCssVar('--text-muted', '#A39C90')
+    getThemeCssVar('--text', '#F3EFEA'),
+    getThemeCssVar('--accent-pressed', '#C98A25'),
+    getThemeCssVar('--text-muted', '#A39C90'),
+    getThemeCssVar('--accent-hover', '#F0B65C'),
+    getThemeCssVar('--border', '#38342F')
   ];
+}
+
+function buildDoughnutLegendOptions(textColor) {
+  return {
+    position: 'right',
+    labels: {
+      color: textColor,
+      font: { size: 11 },
+      padding: 12,
+      boxWidth: 12,
+      generateLabels(chart) {
+        const data = chart.data;
+        if (!data.labels || !data.datasets || !data.datasets.length) return [];
+        const ds = data.datasets[0];
+        const total = (ds.data || []).reduce((sum, v) => sum + (Number(v) || 0), 0);
+        const sym = state.settings?.currencySymbol || 'Rs.';
+        return data.labels.map((label, i) => {
+          const val = Number(ds.data[i]) || 0;
+          const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
+          const bg = Array.isArray(ds.backgroundColor) ? ds.backgroundColor[i] : ds.backgroundColor;
+          const shortLbl = String(label).length > 18 ? String(label).slice(0, 17) + '…' : String(label);
+          return {
+            text: total > 0 ? `${shortLbl}: ${sym}${Math.round(val).toLocaleString()} (${pct}%)` : String(label),
+            fillStyle: bg,
+            strokeStyle: getThemeCssVar('--border', '#38342F'),
+            lineWidth: 1,
+            fontColor: textColor,
+            hidden: !chart.getDataVisibility(i),
+            index: i
+          };
+        });
+      }
+    }
+  };
 }
 
 function updateChartsTheme() {
@@ -1967,6 +2008,7 @@ function updateChartsTheme() {
   const surface = getThemeCssVar('--surface', '#1F1D1A');
   const border = getThemeCssVar('--border', '#38342F');
   const muted = getThemeCssVar('--text-muted', '#A39C90');
+  const textCol = getThemeCssVar('--text', '#F3EFEA');
   const palColors = getChartPaletteColors();
 
   if (hourlyChartInstance) {
@@ -1984,16 +2026,15 @@ function updateChartsTheme() {
   if (categoryPieChartInstance) {
     const hasSales = categoryPieChartInstance.data.labels?.[0] !== 'No Sales Yet';
     categoryPieChartInstance.data.datasets[0].backgroundColor = hasSales ? palColors : [border];
-    categoryPieChartInstance.options.plugins.legend.labels.color = muted;
+    categoryPieChartInstance.data.datasets[0].borderColor = surface;
+    categoryPieChartInstance.options.plugins.legend = buildDoughnutLegendOptions(textCol);
     categoryPieChartInstance.update('none');
   }
   if (paymentPieChartInstance) {
-    paymentPieChartInstance.data.datasets[0].backgroundColor = [
-      getThemeCssVar('--success', '#3FB27F'),
-      accent,
-      getThemeCssVar('--info', '#5AA9E6')
-    ];
-    paymentPieChartInstance.options.plugins.legend.labels.color = muted;
+    const hasSales = paymentPieChartInstance.data.labels?.[0] !== 'No Sales Yet';
+    paymentPieChartInstance.data.datasets[0].backgroundColor = hasSales ? palColors : [border];
+    paymentPieChartInstance.data.datasets[0].borderColor = surface;
+    paymentPieChartInstance.options.plugins.legend = buildDoughnutLegendOptions(textCol);
     paymentPieChartInstance.update('none');
   }
 }
@@ -2068,45 +2109,41 @@ function initCharts() {
         datasets: [{
           data: [32, 24, 18, 16, 10],
           backgroundColor: palColors.slice(0, 5),
-          borderWidth: 0
+          borderColor: surface,
+          borderWidth: 2
         }]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-          legend: {
-            position: 'right',
-            labels: { color: muted, font: { size: 12 }, padding: 14 }
-          }
+          legend: buildDoughnutLegendOptions(getThemeCssVar('--text', '#F3EFEA'))
         },
-        cutout: '68%'
+        cutout: '64%'
       }
     });
   }
 
-  const payCtx = document.getElementById('paymentPieChart')?.getContext('2d');
-  if (payCtx) {
-    paymentPieChartInstance = new Chart(payCtx, {
+  const itemCtx = (document.getElementById('itemPieChart') || document.getElementById('paymentPieChart'))?.getContext('2d');
+  if (itemCtx) {
+    paymentPieChartInstance = new Chart(itemCtx, {
       type: 'doughnut',
       data: {
-        labels: ['Cash Drawer', 'Visa / Master Card', 'LankaQR'],
+        labels: ['No Sales Yet'],
         datasets: [{
-          data: [61, 28, 11],
-          backgroundColor: [getThemeCssVar('--success', '#3FB27F'), accent, getThemeCssVar('--info', '#5AA9E6')],
-          borderWidth: 0
+          data: [0],
+          backgroundColor: [border],
+          borderColor: surface,
+          borderWidth: 2
         }]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-          legend: {
-            position: 'right',
-            labels: { color: muted, font: { size: 12 }, padding: 14 }
-          }
+          legend: buildDoughnutLegendOptions(getThemeCssVar('--text', '#F3EFEA'))
         },
-        cutout: '68%'
+        cutout: '64%'
       }
     });
   }
@@ -2117,6 +2154,10 @@ function initCharts() {
 function updateChartsFromState() {
   const todayStr = getLocalDateStr(new Date());
   const sales = state.sales || [];
+  const palColors = getChartPaletteColors();
+  const surface = getThemeCssVar('--surface', '#1F1D1A');
+  const border = getThemeCssVar('--border', '#38342F');
+  const textCol = getThemeCssVar('--text', '#F3EFEA');
 
   // 1. Intraday Cumulative Sales Curve (Today)
   if (hourlyChartInstance) {
@@ -2166,44 +2207,49 @@ function updateChartsFromState() {
       if (rest > 0) top.push(['Other', rest]);
       categoryPieChartInstance.data.labels = top.map(x => x[0]);
       categoryPieChartInstance.data.datasets[0].data = top.map(x => Math.round(x[1] * 100) / 100);
-      categoryPieChartInstance.data.datasets[0].backgroundColor = getChartPaletteColors();
+      categoryPieChartInstance.data.datasets[0].backgroundColor = palColors;
     } else {
       categoryPieChartInstance.data.labels = ['No Sales Yet'];
       categoryPieChartInstance.data.datasets[0].data = [0];
-      categoryPieChartInstance.data.datasets[0].backgroundColor = [getThemeCssVar('--border', '#38342F')];
+      categoryPieChartInstance.data.datasets[0].backgroundColor = [border];
     }
+    categoryPieChartInstance.data.datasets[0].borderColor = surface;
+    categoryPieChartInstance.options.plugins.legend = buildDoughnutLegendOptions(textCol);
     categoryPieChartInstance.update('none');
   }
 
-  // 3. Payment Method Breakdown
+  // 3. Sales by Item Breakdown (Top Selling Products by Revenue)
   if (paymentPieChartInstance) {
-    let cashTotal = 0;
-    let cardTotal = 0;
-    let qrTotal = 0;
+    const itemTotals = {};
     sales.forEach(s => {
-      const amt = parseFloat(s.total) || 0;
-      const pm = String(s.paymentMethod || 'Cash').toLowerCase();
-      if (pm.includes('cash')) cashTotal += amt;
-      else if (pm.includes('qr') || pm.includes('mobile') || pm.includes('wallet')) qrTotal += amt;
-      else cardTotal += amt;
+      const items = s.items || [];
+      const grossSum = items.reduce((acc, it) => acc + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0);
+      const netSale = Math.max(0, (parseFloat(s.total) || 0) - (parseFloat(s.tax) || 0));
+      const factor = grossSum > 0 ? (netSale / grossSum) : 1;
+
+      items.forEach(it => {
+        const prod = findCatalogProduct(it.sku, it.name);
+        const itemName = (prod && prod.name) ? prod.name : (it.name || it.sku || 'Item');
+        const lineRev = ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)) * factor;
+        itemTotals[itemName] = (itemTotals[itemName] || 0) + lineRev;
+      });
     });
 
-    if (cashTotal + cardTotal + qrTotal > 0) {
-      paymentPieChartInstance.data.labels = ['Cash Drawer', 'Visa / Master Card', 'LankaQR / Digital'];
-      paymentPieChartInstance.data.datasets[0].data = [
-        Math.round(cashTotal * 100) / 100,
-        Math.round(cardTotal * 100) / 100,
-        Math.round(qrTotal * 100) / 100
-      ];
-      paymentPieChartInstance.data.datasets[0].backgroundColor = [
-        getThemeCssVar('--success', '#3FB27F'),
-        getThemeCssVar('--accent', '#E8A33D'),
-        getThemeCssVar('--info', '#5AA9E6')
-      ];
+    const sortedItems = Object.entries(itemTotals).sort((a, b) => b[1] - a[1]);
+    if (sortedItems.length > 0) {
+      const top = sortedItems.slice(0, 5);
+      const rest = sortedItems.slice(5).reduce((acc, x) => acc + x[1], 0);
+      if (rest > 0) top.push(['Other Items', rest]);
+      paymentPieChartInstance.data.labels = top.map(x => x[0]);
+      paymentPieChartInstance.data.datasets[0].data = top.map(x => Math.round(x[1] * 100) / 100);
+      paymentPieChartInstance.data.datasets[0].backgroundColor = palColors;
     } else {
-      paymentPieChartInstance.data.labels = ['Cash Drawer', 'Visa / Master Card', 'LankaQR / Digital'];
-      paymentPieChartInstance.data.datasets[0].data = [0, 0, 0];
+      paymentPieChartInstance.data.labels = ['No Sales Yet'];
+      paymentPieChartInstance.data.datasets[0].data = [0];
+      paymentPieChartInstance.data.datasets[0].backgroundColor = [border];
     }
+    paymentPieChartInstance.data.datasets[0].borderColor = surface;
+    paymentPieChartInstance.options.plugins.legend = buildDoughnutLegendOptions(textCol);
     paymentPieChartInstance.update('none');
   }
 }
