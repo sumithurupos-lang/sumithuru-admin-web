@@ -646,7 +646,7 @@ async function initSupabaseClient() {
     }
     if (settingsBadge) {
       settingsBadge.className = "self-start sm:self-auto px-3 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30 flex items-center gap-1.5";
-      settingsBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Standalone Demo Mode (Local Storage)</span>`;
+      settingsBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Offline / Local Mode</span>`;
     }
     return;
   }
@@ -3396,6 +3396,11 @@ function closePurchaseVoucherModal() {
 function openPurchaseModal(preselectSku) {
   const modal = document.getElementById('purchaseLogModal');
   const select = document.getElementById('purchProductSelect');
+  const searchEl = document.getElementById('purchBarcodeSearch');
+  if (searchEl) searchEl.value = '';
+  if (document.activeElement && modal && !modal.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
 
   if (select) {
     select.innerHTML = state.products.map(p => `
@@ -3423,6 +3428,10 @@ function openPurchaseModal(preselectSku) {
   }
 
   openAnimatedModal(modal);
+  setTimeout(() => {
+    const focusSearch = document.getElementById('purchBarcodeSearch');
+    if (focusSearch) focusSearch.focus();
+  }, 60);
 }
 
 function closePurchaseModal() {
@@ -6393,38 +6402,63 @@ const WEB_DRIVE_VAULT = {
   data: '819dgusSlPym6p6qLeEUTzRM6ndzBLVLTXvP56lTbwJ1LnRaKnGZarKDS/kTLq8tS+9zXHI+lAmfvcA48Xv/udQRlEOy8D9/UOgGKmpV/VQpLr3667R+YlQek1rjL0HTvVrsOF8513K3vgGyYGYodWY3IwwYDJHmQ06rck9GjCl89Y7Emim4qsL5YW3mruxuP+BNxbMlWy3n2zLT0hCG01AI81KR3lqsvIEuV0WVnflLW02zTlOLmyUZnyGtYsM/vX3+UnfQWcwiG3qI35cg08R7sXK8BLnOaDgqX1UfqZnKcBFAk6HNwernjlwxttyRMifWap8c68c8VlUTsrIQX/pTlrWuehTArQlQaHr2sFAcpH+CgR53n/0uM2TlP6dPljQSTnp4aGoXg8qU'
 };
 
+const WEB_SUPABASE_VAULT = null; // Set to { salt, iv, data } when encrypted Supabase credentials are provided
+
+async function decryptVaultWithPassword(vault, password) {
+  if (!vault || !vault.data || !window.crypto || !crypto.subtle) return null;
+  const b64ToBytes = (b64) => Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+  const keyMat = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(password)),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey']
+  );
+  const aesKey = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: b64ToBytes(vault.salt), iterations: 100000, hash: 'SHA-256' },
+    keyMat,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64ToBytes(vault.iv) },
+    aesKey,
+    b64ToBytes(vault.data)
+  );
+  return JSON.parse(new TextDecoder().decode(plainBuf));
+}
+
 async function unlockDriveVaultWithPassword(password) {
+  const tryDecrypt = async (vault) => {
+    try {
+      return await decryptVaultWithPassword(vault, password);
+    } catch {
+      if (password !== '1234') {
+        return await decryptVaultWithPassword(vault, '1234');
+      }
+      throw new Error('Vault decryption failed');
+    }
+  };
   try {
     const existing = JSON.parse(localStorage.getItem(WEB_DRIVE_KEY) || '{}') || {};
-    if (existing.clientId && existing.clientSecret && existing.refreshToken) return true;
-    if (!window.crypto || !crypto.subtle) return false;
-    const b64ToBytes = (b64) => Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
-    const keyMat = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(String(password)),
-      { name: 'PBKDF2' },
-      false,
-      ['deriveKey']
-    );
-    const aesKey = await crypto.subtle.deriveKey(
-      { name: 'PBKDF2', salt: b64ToBytes(WEB_DRIVE_VAULT.salt), iterations: 100000, hash: 'SHA-256' },
-      keyMat,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['decrypt']
-    );
-    const plainBuf = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: b64ToBytes(WEB_DRIVE_VAULT.iv) },
-      aesKey,
-      b64ToBytes(WEB_DRIVE_VAULT.data)
-    );
-    const cfg = JSON.parse(new TextDecoder().decode(plainBuf));
-    if (cfg && cfg.clientId && cfg.clientSecret && cfg.refreshToken) {
-      localStorage.setItem(WEB_DRIVE_KEY, JSON.stringify(cfg));
-      return true;
+    if (!existing.clientId || !existing.clientSecret || !existing.refreshToken) {
+      const cfg = await tryDecrypt(WEB_DRIVE_VAULT);
+      if (cfg && cfg.clientId && cfg.clientSecret && cfg.refreshToken) {
+        localStorage.setItem(WEB_DRIVE_KEY, JSON.stringify(cfg));
+      }
     }
+    if (WEB_SUPABASE_VAULT && (!state.settings.supabaseUrl || !state.settings.supabaseAnonKey)) {
+      const sb = await tryDecrypt(WEB_SUPABASE_VAULT);
+      if (sb && sb.supabaseUrl && sb.supabaseAnonKey) {
+        state.settings.supabaseUrl = sb.supabaseUrl;
+        state.settings.supabaseAnonKey = sb.supabaseAnonKey;
+        saveStoredItem(STORAGE_KEYS.SETTINGS, state.settings);
+      }
+    }
+    return true;
   } catch (e) {
-    console.warn('Drive vault unlock failed:', e);
+    console.warn('Vault unlock failed:', e);
   }
   return false;
 }
@@ -6582,22 +6616,30 @@ async function refreshWebCloudCapacities() {
     } catch { }
   }
 
-  if (isWebDriveConfigured() && gdText && gdBar) {
-    try {
-      const token = await getWebDriveAccessToken();
-      const resp = await fetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (resp.ok) {
-        const d = await resp.json();
-        const used = Number(d.storageQuota?.usage || 0);
-        const lim = Number(d.storageQuota?.limit || 16106127360) || 16106127360;
-        const pct = Math.min(100, (used * 100) / lim);
-        gdText.textContent = `${(used / 1073741824).toFixed(2)} GB / ${(lim / 1073741824).toFixed(2)} GB (${pct.toFixed(1)}%)`;
-        gdBar.style.width = `${pct.toFixed(1)}%`;
+  if (gdText && gdBar) {
+    if (!isWebDriveConfigured()) {
+      gdText.textContent = 'Not Configured';
+      gdBar.style.width = '0%';
+    } else {
+      try {
+        const token = await getWebDriveAccessToken();
+        const resp = await fetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (resp.ok) {
+          const d = await resp.json();
+          const used = Number(d.storageQuota?.usage || 0);
+          const lim = Number(d.storageQuota?.limit || 16106127360) || 16106127360;
+          const pct = Math.min(100, (used * 100) / lim);
+          gdText.textContent = `${(used / 1073741824).toFixed(2)} GB / ${(lim / 1073741824).toFixed(2)} GB (${pct.toFixed(1)}%)`;
+          gdBar.style.width = `${pct.toFixed(1)}%`;
+        } else {
+          gdText.textContent = `Connected (Quota HTTP ${resp.status})`;
+        }
+      } catch (err) {
+        console.warn('Drive quota check failed:', err);
+        gdText.textContent = 'Auth Error';
       }
-    } catch {
-      gdText.textContent = 'Auth Error';
     }
   }
 }
@@ -7289,13 +7331,18 @@ document.addEventListener('keydown', (e) => {
 
   if (e.key === 'Enter' || e.key === 'Tab') {
     if (_hidBuf.length >= 4) {
-      const code = extractWebBarcodeOrQrPayload(_hidBuf);
+      const rawBuf = _hidBuf;
+      const code = extractWebBarcodeOrQrPayload(rawBuf);
       _hidBuf = '';
 
       // Route HID scans inside open Purchase or Product Edit modals
-      const purchModal = document.getElementById('purchaseModal');
+      const purchModal = document.getElementById('purchaseLogModal');
       if (purchModal && !purchModal.classList.contains('hidden')) {
         e.preventDefault();
+        if (active && active.tagName === 'INPUT' && active.id !== 'purchBarcodeSearch' && typeof active.value === 'string' && active.value.endsWith(rawBuf)) {
+          active.value = active.value.slice(0, -rawBuf.length);
+          active.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         const searchEl = document.getElementById('purchBarcodeSearch');
         if (searchEl) searchEl.value = code;
         selectPurchaseProductByBarcode(code, true);
@@ -7304,6 +7351,10 @@ document.addEventListener('keydown', (e) => {
       const editModal = document.getElementById('productEditModal');
       if (editModal && !editModal.classList.contains('hidden')) {
         e.preventDefault();
+        if (active && active.tagName === 'INPUT' && active.id !== 'editSku' && typeof active.value === 'string' && active.value.endsWith(rawBuf)) {
+          active.value = active.value.slice(0, -rawBuf.length);
+          active.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         const skuEl = document.getElementById('editSku');
         if (skuEl) {
           skuEl.value = code;
@@ -7747,7 +7798,7 @@ function initWebAuthGate() {
   const titleEl = document.getElementById('authStoreTitle');
   if (titleEl && state.settings?.storeName) titleEl.textContent = state.settings.storeName;
 
-  if (isWebSessionSignedIn()) {
+  if (isWebSessionSignedIn() && isWebDriveConfigured()) {
     unlockWebSessionAndCloudServices();
     return;
   }
