@@ -6402,7 +6402,11 @@ const WEB_DRIVE_VAULT = {
   data: '819dgusSlPym6p6qLeEUTzRM6ndzBLVLTXvP56lTbwJ1LnRaKnGZarKDS/kTLq8tS+9zXHI+lAmfvcA48Xv/udQRlEOy8D9/UOgGKmpV/VQpLr3667R+YlQek1rjL0HTvVrsOF8513K3vgGyYGYodWY3IwwYDJHmQ06rck9GjCl89Y7Emim4qsL5YW3mruxuP+BNxbMlWy3n2zLT0hCG01AI81KR3lqsvIEuV0WVnflLW02zTlOLmyUZnyGtYsM/vX3+UnfQWcwiG3qI35cg08R7sXK8BLnOaDgqX1UfqZnKcBFAk6HNwernjlwxttyRMifWap8c68c8VlUTsrIQX/pTlrWuehTArQlQaHr2sFAcpH+CgR53n/0uM2TlP6dPljQSTnp4aGoXg8qU'
 };
 
-const WEB_SUPABASE_VAULT = null; // Set to { salt, iv, data } when encrypted Supabase credentials are provided
+const WEB_SUPABASE_VAULT = {
+  salt: 'bnLvcxUkdrjnjSyLpExpxg==',
+  iv: 'f5c7ticnGBEHyDon',
+  data: 'hW6g29Kqge1tF6tszWZ4Lr4VpJ5swnHISB1br6B0Iy6wsXyNMxU9VgO/2t5rSbR+dLaesRINioBRdiUpLhzrmkW3X0TCjbH8ffgkkpI39cbtnsSlPHSOoJFbIHeEu02lAY+jcd8blIPnHveeZ/h8ez+kzMYkug9jO7ue74Bqcx54aVi1+pGe//O4xWgc'
+};
 
 async function decryptVaultWithPassword(vault, password) {
   if (!vault || !vault.data || !window.crypto || !crypto.subtle) return null;

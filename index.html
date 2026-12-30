@@ -92,7 +92,7 @@
   <div id="webAuthGate" class="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/95 backdrop-blur-md">
     <div class="modal-card max-w-md w-full p-6 space-y-5 shadow-2xl border border-slate-800">
       <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold text-sm tracking-wider">SE</div>
+        <div class="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm tracking-wider" style="background: var(--accent); color: var(--on-accent);">SE</div>
         <div>
           <h2 id="authStoreTitle" class="text-base font-bold text-white uppercase tracking-tight">SUMITHURU ENTERPRISES</h2>
           <p class="text-xs text-slate-400">Sign in to unlock Cloud Sync &amp; Google Drive credentials</p>
@@ -228,14 +228,6 @@
         <span class="sidebar-text truncate">Store Settings</span>
       </a>
     </nav>
-
-    <!-- Barcode Camera Trigger in Sidebar -->
-    <div class="px-3 pb-3">
-      <button onclick="openBarcodeScanner('search')" class="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-750 border border-slate-700 text-slate-200 hover:text-white text-xs font-medium flex items-center justify-center gap-2 transition">
-        <i data-lucide="scan" class="w-4 h-4 text-accent"></i>
-        <span class="sidebar-text">Scan Barcode (Camera)</span>
-      </button>
-    </div>
 
     <!-- User Role & Lock/Unlock Footer (matches Windows App pnlUser) -->
     <div class="p-3 border-t border-slate-800 bg-slate-900/90 flex items-center justify-between gap-2">
@@ -1506,66 +1498,8 @@
             </div>
           </div>
 
-          <!-- 4. Cloud Synchronization & Supabase Connection -->
+          <!-- 4. Cloud Capacity Monitor & Auto-Archive -->
           <div class="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <h4 class="text-sm font-semibold text-white flex items-center gap-2">
-                <i data-lucide="cloud" class="w-4 h-4 text-sky-400"></i>
-                <span>☁️ Supabase Cloud Synchronization & Realtime Sync</span>
-              </h4>
-              <span id="supabaseStatusBadge" class="self-start sm:self-auto px-3 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30 flex items-center gap-1.5">
-                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-                <span>Standalone Demo Mode (Local Storage)</span>
-              </span>
-            </div>
-
-            <p class="text-xs text-slate-400 leading-relaxed">
-              Connect this Web Admin Hub directly to your free Supabase PostgreSQL cloud database. Sales completed on your Windows POS counters in Sri Lanka will stream live to this dashboard in real-time, and any inventory or price changes you make here will automatically sync down to the counter PCs.
-            </p>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label class="form-label">Supabase Project URL *</label>
-                <input type="url" id="setSupabaseUrl" placeholder="https://your-project-id.supabase.co" class="form-input text-xs font-mono">
-              </div>
-              <div>
-                <label class="form-label">Supabase Anon Public API Key *</label>
-                <input type="password" id="setSupabaseAnonKey" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." class="form-input text-xs font-mono">
-              </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-3 pt-1">
-              <button type="button" onclick="testAndConnectSupabase()" class="btn-primary text-xs flex items-center gap-2">
-                <i data-lucide="zap" class="w-3.5 h-3.5"></i>
-                <span>Test Connection & Sync Cloud</span>
-              </button>
-
-              <button type="button" onclick="openSqlModal()" class="btn-secondary text-xs flex items-center gap-2">
-                <i data-lucide="file-code" class="w-3.5 h-3.5 text-blue-400"></i>
-                <span>View / Copy SQL Setup Script</span>
-              </button>
-
-              <button type="button" onclick="disconnectSupabase()" class="px-3 py-2 text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition" title="Disconnect and return to local demo data">
-                Disconnect Cloud
-              </button>
-            </div>
-
-            <div id="supabaseFeedbackMsg" class="hidden text-xs p-3 rounded-lg"></div>
-
-            <!-- On-Demand Sequential Sync Command -->
-            <div class="p-4 rounded-lg bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-4">
-              <div>
-                <h5 class="text-xs font-bold text-white flex items-center gap-1.5">
-                  <i data-lucide="zap" class="w-4 h-4 text-amber-400"></i>
-                  <span>Sequential Remote Sync Command</span>
-                </h5>
-                <p class="text-[11px] text-slate-400 mt-0.5">Send an immediate sequential sync signal to the physical Windows POS counter while it is idle.</p>
-              </div>
-              <button id="btnRequestPosSync" type="button" onclick="requestImmediatePosSync()" class="btn-primary text-xs flex-shrink-0 flex items-center gap-2">
-                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-                <span>Request Immediate POS Sync</span>
-              </button>
-            </div>
 
             <!-- Free Tier 500 MB + Google Drive 15 GB Capacity Monitor & Optimizer -->
             <div class="p-4 rounded-lg bg-slate-950 border border-slate-800 space-y-3 mt-3">
@@ -1609,18 +1543,22 @@
                 </div>
               </div>
 
-              <!-- Optional Web Google Drive OAuth2 Config (for direct browser Bill_Images upload & gdrive:// viewing) -->
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                <input type="text" id="webDriveClientId" placeholder="Drive OAuth Client ID (optional)" class="form-input text-xs font-mono">
-                <input type="password" id="webDriveClientSecret" placeholder="Drive OAuth Client Secret" class="form-input text-xs font-mono">
-                <input type="password" id="webDriveRefreshToken" placeholder="Drive OAuth Refresh Token" class="form-input text-xs font-mono">
-              </div>
+              <details class="rounded-lg bg-slate-900/60 border border-slate-800 p-3 mt-1">
+                <summary class="text-xs font-medium text-slate-300 cursor-pointer select-none">Advanced: Change Google Drive API Keys</summary>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-3">
+                  <input type="text" id="webDriveClientId" placeholder="Drive OAuth Client ID" class="form-input text-xs font-mono">
+                  <input type="password" id="webDriveClientSecret" placeholder="Drive OAuth Client Secret" class="form-input text-xs font-mono">
+                  <input type="password" id="webDriveRefreshToken" placeholder="Drive OAuth Refresh Token" class="form-input text-xs font-mono">
+                </div>
+                <div class="pt-2">
+                  <button type="button" onclick="saveWebDriveConfig()" class="btn-secondary text-xs py-1.5 px-3">
+                    <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                    <span>Save Drive Config</span>
+                  </button>
+                </div>
+              </details>
 
               <div class="flex flex-wrap items-center gap-3 pt-1">
-                <button type="button" onclick="saveWebDriveConfig()" class="btn-secondary text-xs py-1.5 px-3">
-                  <i data-lucide="save" class="w-3.5 h-3.5"></i>
-                  <span>Save Drive Config</span>
-                </button>
                 <div class="flex items-center gap-2">
                   <label class="text-xs text-slate-300 font-medium">Keep In Cloud:</label>
                   <select id="cloudRetentionDays" class="form-input text-xs py-1.5 px-3 w-44">
@@ -1905,38 +1843,16 @@
         </div>
       </div>
 
-      <!-- Quick Scan Sample / Upload Toolbar -->
-      <div class="p-3 bg-slate-950 border-t border-slate-800 space-y-2">
-        <div class="flex items-center justify-between text-[11px] text-slate-400">
-          <span>Quick Barcode Triggers:</span>
-          <button type="button" onclick="document.getElementById('scannerFileInput').click()" class="text-blue-400 hover:text-blue-300 font-medium flex items-center gap-1">
-            <i data-lucide="image" class="w-3.5 h-3.5"></i>
-            <span>Upload Photo</span>
-          </button>
-          <input type="file" id="scannerFileInput" accept="image/*" class="hidden" onchange="handleScannerFile(this.files[0])">
-        </div>
-
-        <div class="grid grid-cols-3 gap-1.5 text-xs">
-          <button type="button" onclick="simulateBarcodeScan('8901001')" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[11px] text-center truncate" title="Anchor Milk">
-            8901001 (Milk)
-          </button>
-          <button type="button" onclick="simulateBarcodeScan('8901002')" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[11px] text-center truncate" title="Dilmah Tea">
-            8901002 (Tea)
-          </button>
-          <button type="button" onclick="simulateBarcodeScan('8901003')" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[11px] text-center truncate" title="Munchee Biscuit">
-            8901003 (Snack)
-          </button>
-        </div>
-      </div>
-
-      <div class="px-5 py-3 border-t border-slate-800 bg-slate-900 flex items-center justify-between">
+      <!-- Photo Upload & Cancel -->
+      <div class="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-2">
         <button type="button" onclick="closeBarcodeScanner()" class="btn-secondary text-xs">
           Cancel
         </button>
-        <button type="button" onclick="simulateRandomBarcodeScan()" class="btn-secondary text-xs text-blue-400">
-          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-          <span>Generate New EAN-13</span>
+        <button type="button" onclick="document.getElementById('scannerFileInput').click()" class="btn-secondary text-xs text-blue-400 flex items-center gap-1.5">
+          <i data-lucide="image" class="w-3.5 h-3.5"></i>
+          <span>Upload Photo</span>
         </button>
+        <input type="file" id="scannerFileInput" accept="image/*" class="hidden" onchange="handleScannerFile(this.files[0])">
       </div>
     </div>
   </div>
@@ -2093,6 +2009,7 @@
 
         <div>
           <label class="form-label">Select Product to Restock *</label>
+          <input type="text" id="purchBarcodeSearch" placeholder="Scan barcode or search product name / SKU..." oninput="selectPurchaseProductByBarcode(this.value, false)" onkeydown="if(event.key==='Enter'){event.preventDefault();selectPurchaseProductByBarcode(this.value, true);}" class="form-input text-xs mb-2">
           <div class="flex gap-2">
             <select id="purchProductSelect" required class="form-input text-xs flex-1">
               <!-- Dynamically populated via JS -->
@@ -2385,44 +2302,6 @@
           </button>
         </div>
         <button onclick="closeReceiptModal()" type="button" class="btn-primary text-xs">
-          Close
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ================= MODAL: SUPABASE SQL SETUP SCRIPT ================= -->
-  <div id="sqlSetupModal" class="modal-backdrop hidden">
-    <div class="modal-card max-w-3xl w-full p-0 overflow-hidden">
-      <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900">
-        <div>
-          <h3 class="text-sm font-bold text-white flex items-center gap-2">
-            <i data-lucide="database" class="w-4 h-4 text-emerald-400"></i>
-            <span>Supabase 1-Click Database Setup SQL</span>
-          </h3>
-          <p class="text-[11px] text-slate-400 mt-0.5">Copy and paste this script into your Supabase Dashboard > SQL Editor</p>
-        </div>
-        <button onclick="closeSqlModal()" class="text-slate-400 hover:text-white p-1">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-
-      <div class="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
-        <div class="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300">
-          <strong>Instructions:</strong> Log into <a href="https://supabase.com" target="_blank" class="underline font-bold text-white">supabase.com</a>, create a free project, click <strong>"SQL Editor"</strong> in the left sidebar, paste the code below, and click <strong>"Run"</strong>. That's all!
-        </div>
-
-        <div class="relative">
-          <button onclick="copySqlScript()" id="btnCopySql" class="btn-primary absolute top-3 right-3 text-xs">
-            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-            <span id="copySqlText">Copy SQL</span>
-          </button>
-          <pre id="sqlScriptContent" class="bg-slate-950 p-4 rounded-xl text-[11px] font-mono text-slate-300 overflow-x-auto border border-slate-800 select-all"></pre>
-        </div>
-      </div>
-
-      <div class="px-6 py-3 border-t border-slate-800 bg-slate-900 flex justify-end gap-3">
-        <button onclick="closeSqlModal()" class="btn-secondary text-xs">
           Close
         </button>
       </div>
