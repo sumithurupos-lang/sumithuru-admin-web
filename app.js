@@ -10,7 +10,8 @@ const STORAGE_KEYS = {
   PROMOTIONS: 'cloudpos_seasonal_promotions',
   SETTINGS: 'cloudpos_store_settings',
   OWNER: 'cloudpos_owner_profile',
-  THEME: 'cloudpos_theme_settings'
+  THEME: 'cloudpos_theme_settings',
+  POS_ONLY: 'cloudpos_pos_only_mode'
 };
 
 // ============================================================
@@ -52,7 +53,7 @@ function normalizeWebPalette(raw) {
     'mono ink': 'mono-ink'
   };
   if (migration[lower]) return migration[lower];
-  return WEB_THEME_PALETTES[lower] ? lower : 'graphite';
+  return WEB_THEME_PALETTES[lower] ? lower : 'mono-ink';
 }
 
 function normalizeWebMode(raw) {
@@ -63,14 +64,14 @@ function loadSavedWebTheme() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.THEME);
     const parsed = raw ? JSON.parse(raw) : {};
-    const palette = normalizeWebPalette(parsed.palette || 'graphite');
+    const palette = normalizeWebPalette(parsed.palette || 'mono-ink');
     const mode = normalizeWebMode(parsed.mode || 'dark');
     if (parsed.palette !== palette || parsed.mode !== mode) {
       localStorage.setItem(STORAGE_KEYS.THEME, JSON.stringify({ palette, mode }));
     }
     return { palette, mode };
   } catch {
-    return { palette: 'graphite', mode: 'dark' };
+    return { palette: 'mono-ink', mode: 'dark' };
   }
 }
 
@@ -1376,9 +1377,9 @@ async function testAndConnectSupabase() {
   }
 }
 
-function disconnectSupabase() {
-  if (!verifyWebOwnerPin('disconnect from Supabase Cloud')) return;
-  const confirmed = confirm("Are you sure you want to disconnect from Supabase cloud? The app will operate in local demo mode.");
+async function disconnectSupabase() {
+  if (!(await verifyWebOwnerPin('disconnect from Supabase Cloud'))) return;
+  const confirmed = await appConfirm("Are you sure you want to disconnect from Supabase cloud? The app will operate in local demo mode.", "Disconnect Supabase");
   if (!confirmed) return;
 
   state.settings.supabaseUrl = "";
@@ -1593,16 +1594,23 @@ document.addEventListener('DOMContentLoaded', () => {
   setupSimulation();
   setupEventListeners();
   initSmartStickyScroll();
-  initSupabaseClient();
+  initWebAuthGate();
 
+  const validTabs = ['dashboard', 'pos', 'terminals', 'inventory', 'promotions', 'buying', 'sales', 'analytics', 'data', 'settings'];
   const initialHash = window.location.hash.replace('#', '');
-  if (initialHash && ['dashboard', 'terminals', 'inventory', 'buying', 'sales', 'analytics', 'data', 'settings'].includes(initialHash)) {
+  if (isWebPosOnlyMode()) {
+    applyWebPosOnlyModeUI();
+    switchTab('pos');
+  } else if (initialHash && validTabs.includes(initialHash)) {
+    applyWebPosOnlyModeUI();
     switchTab(initialHash);
+  } else {
+    applyWebPosOnlyModeUI();
   }
 
   window.addEventListener('hashchange', () => {
     const hash = window.location.hash.replace('#', '');
-    if (hash && ['dashboard', 'terminals', 'inventory', 'buying', 'sales', 'analytics', 'data', 'settings'].includes(hash)) {
+    if (hash && validTabs.includes(hash)) {
       switchTab(hash);
     }
   });
@@ -1659,7 +1667,15 @@ function setupNavigation() {
   });
 }
 
-function switchTab(tabId) {
+const WEB_MANAGER_ONLY_TABS = new Set(['promotions', 'buying', 'analytics', 'export', 'settings']);
+
+async function switchTab(tabId) {
+  if (isWebPosOnlyMode() && WEB_MANAGER_ONLY_TABS.has(tabId)) {
+    if (!(await verifyWebOwnerPin('unlock Store Admin Hub'))) return;
+    localStorage.setItem(STORAGE_KEYS.POS_ONLY, 'false');
+    applyWebPosOnlyModeUI();
+    showLivePill('Unlocked Store Admin Hub');
+  }
   if (tabId !== 'settings' && hasUnsavedWebThemePreview) {
     revertWebThemePreview();
   }
@@ -1675,20 +1691,26 @@ function switchTab(tabId) {
     }
   });
 
+  const posLocked = isWebPosOnlyMode();
+
   // Sidebar navigation styling
   document.querySelectorAll('.nav-item').forEach(item => {
-    const isCurrent = item.getAttribute('data-tab') === tabId;
+    const itemTab = item.getAttribute('data-tab');
+    const isCurrent = itemTab === tabId;
+    const hideCls = (posLocked && WEB_MANAGER_ONLY_TABS.has(itemTab)) ? ' hidden' : '';
     if (isCurrent) {
-      item.className = 'nav-item is-active flex items-center gap-3 px-3.5 py-2.5 text-xs font-bold transition-colors';
+      item.className = `nav-item is-active flex items-center gap-3 px-3.5 py-2.5 text-xs font-bold transition-colors${hideCls}`;
     } else {
-      item.className = 'nav-item flex items-center gap-3 px-3.5 py-2.5 text-xs font-medium transition-colors';
+      item.className = `nav-item flex items-center gap-3 px-3.5 py-2.5 text-xs font-medium transition-colors${hideCls}`;
     }
   });
 
   // Mobile bottom dock buttons
   document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
-    const isCurrent = btn.getAttribute('data-tab') === tabId;
-    btn.className = `mobile-nav-btn flex flex-col items-center justify-center p-1.5 transition-colors ${isCurrent ? 'text-accent font-bold' : 'text-slate-400'}`;
+    const btnTab = btn.getAttribute('data-tab');
+    const isCurrent = btnTab === tabId;
+    const hideCls = (posLocked && btnTab !== 'pos') ? ' hidden' : '';
+    btn.className = `mobile-nav-btn flex flex-col items-center justify-center p-1.5 transition-colors ${isCurrent ? 'text-accent font-bold' : 'text-slate-400'}${hideCls}`;
   });
 
   // Show selected pane
@@ -1707,6 +1729,7 @@ function switchTab(tabId) {
 
   const titles = {
     dashboard: 'Store Overview & Operations',
+    pos: 'Point of Sale (POS) - Cash Register Checkout',
     inventory: 'Inventory Catalog & Pricing',
     promotions: 'Seasonal Offers & Special Item Discounts',
     buying: 'Stock Procurement & Supplier Bills',
@@ -1727,12 +1750,16 @@ function switchTab(tabId) {
     }, 80);
     if (tabId === 'analytics') renderItemAnalyticsTable();
   }
-  if (tabId === 'inventory') {
+  if (tabId === 'pos') {
+    renderWebPosView();
+  } else if (tabId === 'inventory') {
     renderInventoryCards();
     renderInventoryTable();
   } else if (tabId === 'promotions') {
     renderPromotionsView();
   } else if (tabId === 'buying') {
+    localStorage.setItem('sumithuru_seen_purchase_count', String((state.purchases || []).length));
+    updateBadges();
     renderPurchasesTable();
   } else if (tabId === 'sales') {
     renderSalesTable();
@@ -1797,15 +1824,18 @@ function applyStoreSettingsToUI() {
     document.getElementById('setHeaderAlign').value = s.receiptHeaderAlign;
     document.getElementById('setShowTaxId').checked = !!s.receiptShowTaxId;
     document.getElementById('setShowAuthBarcode').checked = !!s.receiptShowAuthBarcode;
+    if (document.getElementById('setAutoPrintThermal')) {
+      document.getElementById('setAutoPrintThermal').checked = !!s.autoPrintThermal;
+    }
     document.getElementById('setReceiptFooter').value = s.receiptFooter;
     document.getElementById('setCurrencySymbol').value = s.currencySymbol;
     document.getElementById('setDefaultTax').value = s.defaultTaxRate;
     document.getElementById('setPresetDiscounts').value = s.presetDiscounts;
     if (document.getElementById('setSupabaseUrl')) {
-      document.getElementById('setSupabaseUrl').value = s.supabaseUrl || '';
+      document.getElementById('setSupabaseUrl').value = isWebSessionSignedIn() ? (s.supabaseUrl || '') : '';
     }
     if (document.getElementById('setSupabaseAnonKey')) {
-      document.getElementById('setSupabaseAnonKey').value = s.supabaseAnonKey || '';
+      document.getElementById('setSupabaseAnonKey').value = isWebSessionSignedIn() ? (s.supabaseAnonKey || '') : '';
     }
   }
 }
@@ -1821,6 +1851,9 @@ function saveStoreSettingsForm() {
   state.settings.receiptHeaderAlign = document.getElementById('setHeaderAlign').value;
   state.settings.receiptShowTaxId = document.getElementById('setShowTaxId').checked;
   state.settings.receiptShowAuthBarcode = document.getElementById('setShowAuthBarcode').checked;
+  if (document.getElementById('setAutoPrintThermal')) {
+    state.settings.autoPrintThermal = document.getElementById('setAutoPrintThermal').checked;
+  }
   state.settings.receiptFooter = document.getElementById('setReceiptFooter').value.trim();
   state.settings.currencySymbol = document.getElementById('setCurrencySymbol').value.trim() || "Rs. ";
   state.settings.defaultTaxRate = parseFloat(document.getElementById('setDefaultTax').value) || 5.0;
@@ -1883,7 +1916,7 @@ function applyOwnerProfileToUI() {
 
   if (nameEl) nameEl.textContent = o.name;
   if (locEl) {
-    locEl.innerHTML = `<i data-lucide="globe" class="w-3 h-3 text-sky-400"></i><span>${o.location || 'Connected Abroad'}</span>`;
+    locEl.innerHTML = `<i data-lucide="globe" class="w-3 h-3 text-accent"></i><span>${o.location || 'Connected Abroad'}</span>`;
   }
   if (avatarEl) {
     const initials = o.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'OW';
@@ -2235,7 +2268,19 @@ function updateBadges() {
 
   const badgeBuying = document.getElementById('badgeBuyingCount');
   if (badgeBuying) {
-    badgeBuying.textContent = `${state.purchases.length}`;
+    const totalPurchases = (state.purchases || []).length;
+    if (state.activeTab === 'buying') {
+      localStorage.setItem('sumithuru_seen_purchase_count', String(totalPurchases));
+    }
+    const seenPurchases = Number(localStorage.getItem('sumithuru_seen_purchase_count') || 0);
+    const unseenPurchases = state.activeTab === 'buying' ? 0 : Math.max(0, totalPurchases - seenPurchases);
+    if (unseenPurchases > 0) {
+      badgeBuying.textContent = `${unseenPurchases}`;
+      badgeBuying.classList.remove('hidden');
+    } else {
+      badgeBuying.textContent = '';
+      badgeBuying.classList.add('hidden');
+    }
   }
 }
 
@@ -2312,7 +2357,7 @@ function renderLiveFeed() {
   }
 
   container.innerHTML = state.sales.slice(0, 6).map(sale => `
-    <div onclick="openReceiptModal('${sale.invoiceNum}')" class="p-3 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 transition cursor-pointer flex items-center justify-between">
+    <div onclick="openReceiptModal('${sale.invoiceNum}')" class="p-3 rounded-lg bg-slate-950 border border-slate-800 hover:border-[var(--accent)] transition cursor-pointer flex items-center justify-between">
       <div class="flex items-center space-x-3">
         <div class="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 text-blue-400 flex items-center justify-center font-bold text-xs">
           <i data-lucide="receipt" class="w-4 h-4"></i>
@@ -2718,7 +2763,7 @@ function renderInventoryCards(prefilteredList) {
     const isOutOfStock = Number(p.stock || 0) <= 0;
 
     return `
-      <div class="card-modern p-5 flex flex-col justify-between space-y-4 hover:border-slate-700 transition">
+      <div class="card-modern p-5 flex flex-col justify-between space-y-4 transition">
         <!-- Top: Category Tag & SKU Barcode -->
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -2895,11 +2940,14 @@ function openProductEditModal(sku) {
   const title = document.getElementById('productModalTitle');
   const btnDelete = document.getElementById('btnDeleteProduct');
 
+  const rbExisting = document.getElementById('rbBarcodeExisting');
+  if (rbExisting) rbExisting.checked = true;
+
   if (sku) {
     const p = state.products.find(item => item.sku === sku);
     if (!p) return;
 
-    title.innerHTML = `<i data-lucide="edit-3" class="w-4 h-4 text-blue-400"></i><span>Edit Product: ${p.name}</span>`;
+    title.innerHTML = `<i data-lucide="edit-3" class="w-4 h-4 text-accent"></i><span>Edit Product: ${p.name}</span>`;
     document.getElementById('editOriginalSku').value = p.sku;
     document.getElementById('editSku').value = p.sku;
     document.getElementById('editName').value = p.name;
@@ -2913,9 +2961,9 @@ function openProductEditModal(sku) {
     if (btnDelete) btnDelete.classList.remove('hidden');
     calculateLiveMargin();
   } else {
-    title.innerHTML = `<i data-lucide="plus" class="w-4 h-4 text-blue-400"></i><span>Add New Product to Inventory</span>`;
+    title.innerHTML = `<i data-lucide="plus" class="w-4 h-4 text-accent"></i><span>Add New Product to Inventory</span>`;
     document.getElementById('editOriginalSku').value = '';
-    document.getElementById('editSku').value = '890' + Math.floor(1000 + Math.random() * 9000);
+    document.getElementById('editSku').value = '';
     document.getElementById('editName').value = '';
     document.getElementById('editCategory').value = 'General';
     document.getElementById('editUnit').value = 'Pcs';
@@ -2928,8 +2976,145 @@ function openProductEditModal(sku) {
     calculateLiveMargin();
   }
 
+  renderWebBarcodePreview();
   lucide.createIcons();
   openAnimatedModal('productEditModal');
+  if (!sku) setTimeout(() => document.getElementById('editSku')?.focus(), 120);
+}
+
+const WEB_EAN_L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+const WEB_EAN_G = ['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111'];
+const WEB_EAN_R = ['1110010','1100110','1101100','1000010','1011100','1001110','1010000','1000100','1001000','1110100'];
+const WEB_EAN_PARITY = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+const WEB_C128B = [
+  '11011001100','11001101100','11001100110','10010011000','10010001100','10001001100','10011001000','10011000100','10001100100','11001001000',
+  '11001000100','11000100100','10110011100','10011011100','10011001110','10111001100','10011101100','10011100110','11001110010','11001011100',
+  '11001001110','11011100100','11001110100','11101101110','11101001100','11100101100','11100100110','11101100100','11100110100','11100110010',
+  '11011011000','11011000110','11000110110','10100011000','10001011000','10001000110','10110001000','10001101000','10001100010','11010001000',
+  '11000101000','11000100010','10110111000','10110001110','10001101110','10111011000','10111000110','10001110110','11101110110','11010001110',
+  '11000101110','11011101000','11011100010','11011101110','11101011000','11101000110','11100010110','11101101000','11101100010','11100011010',
+  '11101111010','11001000010','11110001010','10100110000','10100001100','10010110000','10010000110','10000101100','10000100110','10110010000',
+  '10110000100','10011010000','10011000010','10000110100','10000110010','11000010010','11001010000','11110111010','11000010100','10001111010',
+  '10100111100','10010111100','10010011110','10111100100','10011110100','10011110010','11110100100','11110010100','11110010010','11011011110',
+  '11011110110','11110110110','10101111000','10100011110','10001011110','10111101000','10111100010','11110101000','11110100010','10111011110',
+  '10111101110','11101011110','11110101110','11010000100','11010010000','11010011100','1100011101011'
+];
+
+function isValidWebEan13(code) {
+  if (!/^\d{13}$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(code[i]) * (i % 2 === 0 ? 1 : 3);
+  return ((10 - (sum % 10)) % 10) === Number(code[12]);
+}
+
+function encodeWebBarcodeBits(code) {
+  const clean = String(code || '').trim();
+  if (isValidWebEan13(clean)) {
+    let bits = '101';
+    const parity = WEB_EAN_PARITY[Number(clean[0])];
+    for (let i = 1; i <= 6; i++) {
+      const d = Number(clean[i]);
+      bits += parity[i - 1] === 'L' ? WEB_EAN_L[d] : WEB_EAN_G[d];
+    }
+    bits += '01010';
+    for (let i = 7; i <= 12; i++) bits += WEB_EAN_R[Number(clean[i])];
+    return bits + '101';
+  }
+  const startB = 104;
+  let sum = startB;
+  let out = WEB_C128B[startB];
+  for (let i = 0; i < clean.length; i++) {
+    let val = clean.charCodeAt(i) - 32;
+    if (val < 0 || val > 95) val = 13;
+    sum += val * (i + 1);
+    out += WEB_C128B[val];
+  }
+  return out + WEB_C128B[sum % 103] + WEB_C128B[106];
+}
+
+function buildWebBarcodeSvgMarkup(code) {
+  const clean = String(code || '').trim();
+  const bits = encodeWebBarcodeBits(clean);
+  const quiet = 10;
+  const totalW = bits.length + quiet * 2;
+  let rects = '';
+  let runStart = -1;
+  for (let i = 0; i <= bits.length; i++) {
+    const isBar = i < bits.length && bits[i] === '1';
+    if (isBar && runStart < 0) runStart = i;
+    else if (!isBar && runStart >= 0) {
+      rects += `<rect x="${quiet + runStart}" y="2" width="${i - runStart}" height="36" fill="#000000"/>`;
+      runStart = -1;
+    }
+  }
+  const safeText = clean.replace(/[<>&]/g, '');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalW} 50" preserveAspectRatio="xMidYMid meet" style="width:100%;height:48px;background:#ffffff;">${rects}<text x="${totalW / 2}" y="47" text-anchor="middle" font-family="Consolas,monospace" font-size="8.5" font-weight="700" fill="#000000">${safeText}</text></svg>`;
+}
+
+function generateUniqueWebEan13() {
+  const existing = new Set((state.products || []).map(p => String(p.sku || '').trim().toLowerCase()));
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const stamp = String(Date.now() % 1000000).padStart(6, '0');
+    const rand = String(Math.floor(100 + Math.random() * 900));
+    const body = `200${stamp}${rand}`;
+    let sum = 0;
+    for (let i = 0; i < 12; i++) sum += Number(body[i]) * (i % 2 === 0 ? 1 : 3);
+    const ean = body + String((10 - (sum % 10)) % 10);
+    if (!existing.has(ean)) return ean;
+  }
+  return `200${String(Date.now()).slice(-10)}`;
+}
+
+function setWebBarcodeMode(mode) {
+  const skuInput = document.getElementById('editSku');
+  if (!skuInput) return;
+  if (mode === 'generate') {
+    if (!skuInput.value.trim()) generateWebProductBarcode();
+  } else {
+    skuInput.focus();
+  }
+}
+
+function generateWebProductBarcode() {
+  const rbGen = document.getElementById('rbBarcodeGenerate');
+  if (rbGen) rbGen.checked = true;
+  const skuInput = document.getElementById('editSku');
+  if (!skuInput) return;
+  skuInput.value = generateUniqueWebEan13();
+  renderWebBarcodePreview();
+  showLivePill(`Generated store barcode: ${skuInput.value}`);
+}
+
+function renderWebBarcodePreview() {
+  const box = document.getElementById('editBarcodePreviewBox');
+  const svgEl = document.getElementById('editBarcodeSvg');
+  const code = (document.getElementById('editSku')?.value || '').trim();
+  if (!box || !svgEl) return;
+  if (!code) {
+    box.classList.add('hidden');
+    svgEl.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  svgEl.outerHTML = buildWebBarcodeSvgMarkup(code).replace('<svg ', '<svg id="editBarcodeSvg" class="max-w-full h-12" ');
+}
+
+function printWebProductBarcodeLabel() {
+  const skuInput = document.getElementById('editSku');
+  if (skuInput && !skuInput.value.trim()) generateWebProductBarcode();
+  const code = (skuInput?.value || '').trim();
+  if (!code) return;
+  const name = (document.getElementById('editName')?.value || 'Store Item').trim();
+  const price = Number(document.getElementById('editSellPrice')?.value || 0);
+  const storeName = (state.ownerProfile?.storeName || 'SUMITHURU ENTERPRISES').toUpperCase();
+  const svg = buildWebBarcodeSvgMarkup(code);
+  const win = window.open('', '_blank', 'width=360,height=260');
+  if (!win) {
+    showLivePill('Allow popups to print barcode label');
+    return;
+  }
+  win.document.write(`<!DOCTYPE html><html><head><title>Barcode Label - ${code}</title><style>@page{size:60mm 35mm;margin:2mm;}body{margin:0;padding:4mm;font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#000;text-align:center;}.st{font-size:8px;font-weight:700;letter-spacing:.04em;}.nm{font-size:10px;font-weight:700;margin:2px 0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.pr{font-size:12px;font-weight:800;margin-top:2px;}</style></head><body><div class="st">${storeName}</div><div class="nm">${name}</div>${svg}<div class="pr">${formatCurrency(price)}</div><script>window.onload=function(){window.print();};</script></body></html>`);
+  win.document.close();
 }
 
 function closeProductEditModal() {
@@ -2949,17 +3134,17 @@ function calculateLiveMargin() {
   if (marginElem) marginElem.textContent = `Margin: ${marginPct}%`;
 }
 
-function verifyWebOwnerPin(actionLabel) {
+async function verifyWebOwnerPin(actionLabel) {
   try {
     const unlockedUntil = parseInt(sessionStorage.getItem('cloudpos_owner_unlocked_until') || '0', 10);
     if (unlockedUntil > Date.now()) return true;
   } catch (e) {}
 
   const expectedPin = String(state.owner?.pin || '1234').trim();
-  const entered = prompt(`Owner Security PIN required to ${actionLabel}:`);
+  const entered = await appPrompt(`Owner Security PIN required to ${actionLabel}:`, '', 'Security PIN');
   if (entered === null) return false;
   if (entered.trim() !== expectedPin) {
-    alert("Incorrect Owner Security PIN.");
+    await appAlert("Incorrect Owner Security PIN.", "Access Denied");
     return false;
   }
   try {
@@ -2968,16 +3153,16 @@ function verifyWebOwnerPin(actionLabel) {
   return true;
 }
 
-function deleteCurrentProduct() {
+async function deleteCurrentProduct() {
   const origSku = document.getElementById('editOriginalSku').value;
   if (!origSku) return;
 
   const product = state.products.find(p => p.sku === origSku);
   if (!product) return;
 
-  if (!verifyWebOwnerPin(`delete "${product.name}"`)) return;
+  if (!(await verifyWebOwnerPin(`delete "${product.name}"`))) return;
 
-  const confirmed = confirm(`Are you sure you want to permanently delete "${product.name}" (SKU: ${product.sku}) from inventory?`);
+  const confirmed = await appConfirm(`Are you sure you want to permanently delete "${product.name}" (SKU: ${product.sku}) from inventory?`, 'Delete Product');
   if (!confirmed) return;
 
   state.products = state.products.filter(p => p.sku !== origSku);
@@ -3105,7 +3290,7 @@ function renderPurchasesTable() {
 
   if (cardGrid) {
     cardGrid.innerHTML = list.map(({ p, origIdx }) => `
-      <div onclick="openPurchaseVoucherModal('${p.id || origIdx}')" class="card-modern p-5 flex flex-col justify-between space-y-3 cursor-pointer hover:border-slate-700 transition">
+      <div onclick="openPurchaseVoucherModal('${p.id || origIdx}')" class="card-modern p-5 flex flex-col justify-between space-y-3 cursor-pointer transition">
         <div class="flex items-start justify-between gap-2">
           <div>
             <span class="font-mono text-xs font-bold text-blue-400">${p.invoiceNum}</span>
@@ -3145,6 +3330,7 @@ function renderPurchasesTable() {
 function openPurchaseVoucherModal(idOrIndex) {
   const p = state.purchases.find(item => item.id === idOrIndex || item.invoiceNum === idOrIndex) || state.purchases[idOrIndex];
   if (!p) return;
+  window._activePurchaseRecord = p;
 
   const modal = document.getElementById('purchaseVoucherModal');
   if (!modal) return;
@@ -3263,7 +3449,7 @@ function removePurchPhoto() {
   document.getElementById('purchPhotoPreviewContainer')?.classList.add('hidden');
 }
 
-function openBillPhotoModal(idx) {
+async function openBillPhotoModal(idx) {
   const p = state.purchases[idx];
   if (!p || !p.photoData) return;
 
@@ -3275,8 +3461,16 @@ function openBillPhotoModal(idx) {
 
   title.textContent = `Bill for ${p.supplier}`;
   sub.textContent = `${p.invoiceNum} • Total: ${formatCurrency(p.totalCost)} • ${p.date}`;
-  img.src = p.photoData;
-  downloadBtn.href = p.photoData;
+
+  let resolvedUrl = p.photoData;
+  if (String(p.photoData).startsWith('gdrive://')) {
+    img.src = '';
+    img.alt = 'Loading from Google Drive...';
+    resolvedUrl = await fetchWebDriveBlobUrl(p.photoData) || '';
+  }
+
+  img.src = resolvedUrl;
+  downloadBtn.href = resolvedUrl || '#';
   downloadBtn.download = `${p.invoiceNum}-bill.jpg`;
 
   openAnimatedModal('billPhotoModal');
@@ -3286,11 +3480,11 @@ function closeBillPhotoModal() {
   closeAnimatedModal('billPhotoModal');
 }
 
-function deletePurchaseLog(id) {
+async function deletePurchaseLog(id) {
   const target = state.purchases.find(p => p.id === id);
-  if (!verifyWebOwnerPin(`delete purchase log ${target?.invoiceNum || id}`)) return;
+  if (!(await verifyWebOwnerPin(`delete purchase log ${target?.invoiceNum || id}`))) return;
 
-  const confirmed = confirm("Are you sure you want to delete this purchase log? (Stock count will not be reversed)");
+  const confirmed = await appConfirm("Are you sure you want to delete this purchase log? (Stock count will not be reversed)", "Delete Purchase Log");
   if (!confirmed) return;
 
   state.purchases = state.purchases.filter(p => p.id !== id);
@@ -3399,7 +3593,7 @@ function renderPromotionsView() {
   if (filtered.length === 0) {
     grid.innerHTML = `
       <div class="col-span-full py-14 text-center text-slate-400 card-modern p-8">
-        <i data-lucide="zap" class="w-10 h-10 text-amber-400/70 mx-auto mb-2"></i>
+        <i data-lucide="zap" class="w-10 h-10 text-accent mx-auto mb-2"></i>
         <h4 class="text-sm font-bold text-slate-200">No seasonal promotions found</h4>
         <p class="text-xs text-slate-400 mt-1">Click "+ New Seasonal Offer" to create time-limited discounts for specific products or categories.</p>
       </div>
@@ -3417,7 +3611,7 @@ function renderPromotionsView() {
       : (scope === 'CATEGORY' ? `Categories: ${pr.targetValues || '—'}` : `SKUs: ${pr.targetValues || '—'}`);
 
     return `
-      <div class="card-modern p-5 flex flex-col justify-between space-y-4 hover:border-slate-700 transition">
+      <div class="card-modern p-5 flex flex-col justify-between space-y-4 transition">
         <div class="flex items-start justify-between gap-2">
           <span class="text-[11px] font-mono text-[var(--text-muted)] bg-[var(--surface-raised)] border border-[var(--border)] px-2 py-0.5 rounded-[var(--radius-control)]">${pr.code}</span>
           <span class="${st.badgeClass} font-bold">${st.label}</span>
@@ -3432,7 +3626,7 @@ function renderPromotionsView() {
         <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
           <div>
             <span class="text-[10px] text-slate-400 uppercase block">Seasonal Offer</span>
-            <span class="text-base font-black text-amber-300 font-mono">${offerText}</span>
+            <span class="text-base font-black text-accent font-mono">${offerText}</span>
           </div>
           <div class="flex items-center gap-1.5">
             <button onclick="togglePromoActive('${pr.code}')" class="btn-secondary text-xs py-1.5 px-2.5">
@@ -3471,7 +3665,7 @@ function populatePromoTargetChecklist(selectedCSV = '') {
     if (label) label.textContent = 'Select Categories *';
     const cats = [...new Set((state.products || []).map(p => p.category || 'General'))].sort();
     container.innerHTML = cats.map(cat => `
-      <label class="flex items-center gap-2 p-1.5 rounded hover:bg-slate-900 cursor-pointer text-slate-200">
+      <label data-search="${String(cat).toLowerCase().replace(/"/g, '&quot;')}" class="flex items-center gap-2 p-1.5 rounded hover:bg-slate-900 cursor-pointer text-slate-200">
         <input type="checkbox" class="promo-target-chk rounded border-slate-600 text-blue-600" value="${cat}" ${selectedSet.has(cat.toLowerCase()) ? 'checked' : ''}>
         <span>${cat}</span>
       </label>
@@ -3480,7 +3674,7 @@ function populatePromoTargetChecklist(selectedCSV = '') {
     if (label) label.textContent = 'Select Special Products (SKUs) *';
     const sorted = [...(state.products || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     container.innerHTML = sorted.map(p => `
-      <label class="flex items-center justify-between gap-2 p-1.5 rounded hover:bg-slate-900 cursor-pointer text-slate-200">
+      <label data-search="${String(`${p.name || ''} ${p.sku || ''}`).toLowerCase().replace(/"/g, '&quot;')}" class="flex items-center justify-between gap-2 p-1.5 rounded hover:bg-slate-900 cursor-pointer text-slate-200">
         <span class="flex items-center gap-2 min-w-0">
           <input type="checkbox" class="promo-target-chk rounded border-slate-600 text-blue-600" value="${p.sku}" ${selectedSet.has(String(p.sku || '').toLowerCase()) ? 'checked' : ''}>
           <span class="truncate">${p.name}</span>
@@ -3489,15 +3683,28 @@ function populatePromoTargetChecklist(selectedCSV = '') {
       </label>
     `).join('') || '<p class="text-slate-500 p-2">Add products to inventory first.</p>';
   }
+  filterPromoTargetChecklist();
+}
+
+function filterPromoTargetChecklist() {
+  const q = (document.getElementById('promoTargetSearch')?.value || '').trim().toLowerCase();
+  const container = document.getElementById('promoTargetsChecklist');
+  if (!container) return;
+  container.querySelectorAll('label[data-search]').forEach(lbl => {
+    const hay = lbl.getAttribute('data-search') || '';
+    lbl.classList.toggle('hidden', Boolean(q) && !hay.includes(q));
+  });
 }
 
 function openPromoModal(code) {
   const title = document.getElementById('promoModalTitle');
   const btnDelete = document.getElementById('btnDeletePromo');
+  const searchEl = document.getElementById('promoTargetSearch');
+  if (searchEl) searchEl.value = '';
   const existing = code ? (state.promotions || []).find(p => p.code === code) : null;
 
   if (existing) {
-    if (title) title.innerHTML = `<i data-lucide="zap" class="w-4 h-4 text-amber-400"></i><span>Edit Seasonal Offer: ${existing.name}</span>`;
+    if (title) title.innerHTML = `<i data-lucide="zap" class="w-4 h-4 text-accent"></i><span>Edit Seasonal Offer: ${existing.name}</span>`;
     document.getElementById('promoEditOrigCode').value = existing.code;
     document.getElementById('promoName').value = existing.name;
     document.getElementById('promoDiscType').value = existing.discountType || 'PERCENT';
@@ -3509,7 +3716,7 @@ function openPromoModal(code) {
     populatePromoTargetChecklist(existing.targetValues || '');
     if (btnDelete) btnDelete.classList.remove('hidden');
   } else {
-    if (title) title.innerHTML = `<i data-lucide="zap" class="w-4 h-4 text-amber-400"></i><span>New Seasonal Offer</span>`;
+    if (title) title.innerHTML = `<i data-lucide="zap" class="w-4 h-4 text-accent"></i><span>New Seasonal Offer</span>`;
     const today = getLocalDateStr(new Date());
     const twoWeeks = new Date();
     twoWeeks.setDate(twoWeeks.getDate() + 14);
@@ -3555,8 +3762,8 @@ async function deleteCurrentPromo() {
   if (!origCode) return;
   const promo = (state.promotions || []).find(p => p.code === origCode);
   if (!promo) return;
-  if (!verifyWebOwnerPin(`delete seasonal offer "${promo.name}"`)) return;
-  if (!confirm(`Delete seasonal offer "${promo.name}"?`)) return;
+  if (!(await verifyWebOwnerPin(`delete seasonal offer "${promo.name}"`))) return;
+  if (!(await appConfirm(`Delete seasonal offer "${promo.name}"?`, 'Delete Seasonal Offer'))) return;
 
   state.promotions = (state.promotions || []).filter(p => p.code !== origCode);
   saveStoredItem(STORAGE_KEYS.PROMOTIONS, state.promotions);
@@ -3698,7 +3905,9 @@ function onBarcodeDetected(code) {
   audioNotifier.playScannerBeep();
   closeBarcodeScanner();
 
-  if (scannerTargetMode === 'editSku') {
+  if (scannerTargetMode === 'pos') {
+    addProductToWebPosCartBySku(code);
+  } else if (scannerTargetMode === 'editSku') {
     const input = document.getElementById('editSku');
     if (input) {
       input.value = code;
@@ -3803,7 +4012,7 @@ function renderSalesTable() {
     cardGrid.innerHTML = filtered.map(s => {
       const savedTotal = Number(s.totalDiscounted ?? ((Number(s.itemPromoDisc) || 0) + (Number(s.discount) || 0))) || 0;
       return `
-      <div onclick="openReceiptModal('${s.invoiceNum}')" class="card-modern p-5 flex flex-col justify-between space-y-3 cursor-pointer hover:border-slate-700 transition">
+      <div onclick="openReceiptModal('${s.invoiceNum}')" class="card-modern p-5 flex flex-col justify-between space-y-3 cursor-pointer transition">
         <div class="flex items-start justify-between gap-2">
           <div>
             <span class="font-mono text-xs font-bold text-blue-400">${s.invoiceNum}</span>
@@ -3839,6 +4048,7 @@ function renderSalesTable() {
 function openReceiptModal(invNum) {
   const sale = state.sales.find(s => s.invoiceNum === invNum);
   if (!sale) return;
+  window._activeReceiptInvNum = invNum;
 
   const custEl = document.getElementById('modalCustomer');
   if (custEl) custEl.textContent = sale.customer || 'Walk-in Customer';
@@ -3902,6 +4112,7 @@ function openReceiptModal(invNum) {
 }
 
 function closeReceiptModal() {
+  window._activeReceiptInvNum = null;
   closeAnimatedModal('receiptModal');
 }
 
@@ -4074,7 +4285,7 @@ function renderItemAnalyticsTable() {
 
   if (cardGrid) {
     cardGrid.innerHTML = itemsWithMetrics.map(item => `
-      <div onclick="openItemInsightsModal('${item.product.sku}')" class="card-modern p-4 space-y-3 cursor-pointer hover:border-slate-700 transition">
+      <div onclick="openItemInsightsModal('${item.product.sku}')" class="card-modern p-4 space-y-3 cursor-pointer transition">
         <div class="flex items-start justify-between gap-2">
           <div>
             <span class="badge-pill-neutral">${item.product.category}</span>
@@ -4178,12 +4389,223 @@ function closeItemInsightsModal() {
 // ============================================================
 // 6. EXCEL (.XLSX) & DATABASE BACKUP HUB
 // ============================================================
-function exportInventoryExcel() {
+function getExcelCurrencyTag() {
+  return String((state.storeSettings && state.storeSettings.currencySymbol) || 'Rs.').trim();
+}
+
+function exportMasterWorkbookExcel() {
   if (typeof XLSX === 'undefined') {
-    alert("Excel Engine loading... please try again in a moment.");
+    appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
   }
 
+  const cur = getExcelCurrencyTag();
+  const wb = XLSX.utils.book_new();
+  const products = state.products || [];
+  const sales = state.sales || [];
+  const purchases = state.purchases || [];
+  const promos = state.promotions || [];
+
+  // 1. Daily Sales Summary
+  const dailyMap = {};
+  sales.forEach(s => {
+    const day = String(s.date || s.time || '').slice(0, 10) || getLocalDateStr(new Date());
+    if (!dailyMap[day]) {
+      dailyMap[day] = { Date: day, Transactions: 0, Units: 0, Gross: 0, Discounts: 0, Net: 0, Cash: 0, Card: 0, Other: 0 };
+    }
+    const d = dailyMap[day];
+    d.Transactions += 1;
+    d.Units += (s.items || []).reduce((acc, it) => acc + (Number(it.qty || it.quantity || 1)), 0);
+    const sub = Number(s.subtotal || s.total || 0);
+    const disc = Number(s.discount || 0);
+    const net = Number(s.total || 0);
+    d.Gross += sub;
+    d.Discounts += disc;
+    d.Net += net;
+    const pm = String(s.paymentMethod || '').toUpperCase();
+    if (pm.includes('CASH')) d.Cash += net;
+    else if (pm.includes('CARD')) d.Card += net;
+    else d.Other += net;
+  });
+  const dailyRows = Object.values(dailyMap).sort((a, b) => b.Date.localeCompare(a.Date)).map(d => ({
+    "Date": d.Date,
+    "Total Transactions": d.Transactions,
+    "Total Units Sold": d.Units,
+    [`Gross Sales (${cur})`]: d.Gross,
+    [`Discounts (${cur})`]: d.Discounts,
+    [`Net Sales (${cur})`]: d.Net,
+    [`Cash Received (${cur})`]: d.Cash,
+    [`Card Received (${cur})`]: d.Card,
+    [`Other Payments (${cur})`]: d.Other
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dailyRows.length ? dailyRows : [{ Info: "No sales recorded" }]), "1. Daily Sales Summary");
+
+  // 2. Itemized Sales Report
+  const itemizedRows = [];
+  sales.forEach(s => {
+    (s.items || []).forEach(it => {
+      const qty = Number(it.qty || it.quantity || 1);
+      const price = Number(it.price || it.unitPrice || 0);
+      const prod = findCatalogProduct(it.sku, it.name);
+      const cost = Number(it.cost || (prod ? prod.costPrice : 0) || 0);
+      const net = qty * price;
+      const profit = net - (qty * cost);
+      itemizedRows.push({
+        "Date & Time": s.time || s.date || '',
+        "Invoice No": s.invoiceNum || '',
+        "SKU / Barcode": it.sku || '',
+        "Product Name": it.name || '',
+        "Category": prod ? prod.category : '',
+        "Unit": prod ? prod.unit : 'Pcs',
+        "Qty Sold": qty,
+        [`Cost (${cur})`]: cost,
+        [`Price (${cur})`]: price,
+        [`Net Amount (${cur})`]: net,
+        [`Profit (${cur})`]: profit,
+        "Payment": s.paymentMethod || '',
+        "Cashier": s.cashier || '',
+        "Customer": s.customer || ''
+      });
+    });
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(itemizedRows.length ? itemizedRows : [{ Info: "No itemized sales" }]), "2. Itemized Sales Report");
+
+  // 3. Stock Valuation
+  const stockValRows = products.map(p => ({
+    "SKU / Barcode": p.sku,
+    "Product Name": p.name,
+    "Category": p.category,
+    "Current Quantity": Number(p.stock || 0),
+    [`Cost Price (${cur})`]: Number(p.costPrice || 0),
+    [`Selling Price (${cur})`]: Number(p.sellPrice || 0),
+    [`Total Stock Value Cost (${cur})`]: Number(p.stock || 0) * Number(p.costPrice || 0),
+    [`Total Retail Value (${cur})`]: Number(p.stock || 0) * Number(p.sellPrice || 0)
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(stockValRows.length ? stockValRows : [{ Info: "No products" }]), "3. Stock Valuation");
+
+  // 4. Low Stock & Reorder
+  const lowRows = products
+    .filter(p => Number(p.stock || 0) <= Number(p.minStock != null ? p.minStock : 5))
+    .map(p => {
+      const minLvl = Number(p.minStock != null ? p.minStock : 5);
+      const curStock = Number(p.stock || 0);
+      return {
+        "SKU / Barcode": p.sku,
+        "Product Name": p.name,
+        "Category": p.category,
+        "Current Stock": curStock,
+        "Reorder Level": minLvl,
+        "Suggested Order Qty": Math.max(1, (minLvl * 2) - curStock),
+        [`Unit Cost (${cur})`]: Number(p.costPrice || 0)
+      };
+    });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lowRows.length ? lowRows : [{ Info: "All items above reorder level" }]), "4. Low Stock & Reorder");
+
+  // 5. Goods Received Log (GRN)
+  const grnRows = purchases.map(p => ({
+    "Date & Time": p.date,
+    "PO / Bill No": p.invoiceNum,
+    "Supplier": p.supplier,
+    "SKU": p.itemSku,
+    "Product Name": p.itemName,
+    "Qty Received": p.quantity,
+    [`Unit Cost (${cur})`]: p.unitCost,
+    [`Total Cost (${cur})`]: p.totalCost
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(grnRows.length ? grnRows : [{ Info: "No purchases recorded" }]), "5. Goods Received Log (GRN)");
+
+  // 6. Voids, Discounts & Refunds
+  const voidRows = sales
+    .filter(s => Number(s.discount || 0) > 0 || String(s.status || '').toUpperCase().includes('VOID') || String(s.status || '').toUpperCase().includes('REFUND'))
+    .map(s => ({
+      "Date & Time": s.time || s.date || '',
+      "Invoice No": s.invoiceNum || '',
+      "Type": Number(s.discount || 0) > 0 ? "DISCOUNT" : (s.status || "VOID/REFUND"),
+      [`Amount (${cur})`]: Number(s.discount || s.total || 0),
+      "Cashier": s.cashier || '',
+      "Terminal": s.terminal || ''
+    }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(voidRows.length ? voidRows : [{ Info: "No voids or discounts" }]), "6. Voids Discounts Refunds");
+
+  // 7. Product Master
+  const masterRows = products.map(p => ({
+    "Barcode / SKU": p.sku,
+    "Product Name": p.name,
+    "Category": p.category,
+    "Unit": p.unit || 'Pcs',
+    "Cost Price": Number(p.costPrice || 0),
+    "Selling Price": Number(p.sellPrice || 0),
+    "Reorder Level": Number(p.minStock != null ? p.minStock : 5),
+    "Stock": Number(p.stock || 0)
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(masterRows.length ? masterRows : [{ Info: "No products" }]), "7. Product Master");
+
+  // 8. Cash Drawer & Shifts
+  const drawerRows = (state.cashDrawerMovements || []).map(m => ({
+    "Date & Time": m.date || m.createdAt || '',
+    "Movement Type": m.type || '',
+    [`Amount (${cur})`]: Number(m.amount || 0),
+    "Reason / Note": m.reason || '',
+    "Cashier": m.cashier || ''
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(drawerRows.length ? drawerRows : [{ Info: "No cash drawer movements synced" }]), "8. Cash Drawer & Shifts");
+
+  // 9. Seasonal Promotions
+  const promoRows = promos.map(pr => ({
+    "Promo Code": pr.code,
+    "Campaign Name": pr.name,
+    "Scope": pr.scopeType || 'SKU',
+    "Target SKUs / Categories": pr.targetValues || 'ALL',
+    "Discount Type": pr.discountType || 'PERCENT',
+    "Offer Value": Number(pr.discountValue || 0),
+    "Start Date": pr.startDate || '',
+    "End Date": pr.endDate || '',
+    "Status": typeof getPromoStatusInfo === 'function' ? getPromoStatusInfo(pr).label : (pr.isActive ? 'ACTIVE' : 'PAUSED')
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(promoRows.length ? promoRows : [{ Info: "No promotions" }]), "9. Seasonal Promotions");
+
+  XLSX.writeFile(wb, `Sumithuru_Master_POS_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  showLivePill("Exported Master POS Business Workbook (9 Sheets .xlsx)");
+}
+
+function exportCashDrawerAndPromosExcel() {
+  if (typeof XLSX === 'undefined') {
+    appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
+    return;
+  }
+  const cur = getExcelCurrencyTag();
+  const wb = XLSX.utils.book_new();
+  const drawerRows = (state.cashDrawerMovements || []).map(m => ({
+    "Date & Time": m.date || m.createdAt || '',
+    "Movement Type": m.type || '',
+    [`Amount (${cur})`]: Number(m.amount || 0),
+    "Reason / Note": m.reason || '',
+    "Cashier": m.cashier || ''
+  }));
+  const promoRows = (state.promotions || []).map(pr => ({
+    "Promo Code": pr.code,
+    "Campaign Name": pr.name,
+    "Scope": pr.scopeType || 'SKU',
+    "Targets": pr.targetValues || 'ALL',
+    "Discount Type": pr.discountType || 'PERCENT',
+    "Offer Value": Number(pr.discountValue || 0),
+    "Start Date": pr.startDate || '',
+    "End Date": pr.endDate || '',
+    "Status": typeof getPromoStatusInfo === 'function' ? getPromoStatusInfo(pr).label : (pr.isActive ? 'ACTIVE' : 'PAUSED')
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(drawerRows.length ? drawerRows : [{ Info: "No cash drawer movements" }]), "Cash_Drawer_Shifts");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(promoRows.length ? promoRows : [{ Info: "No promotions" }]), "Seasonal_Promotions");
+  XLSX.writeFile(wb, `cash-drawer-and-promos-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  showLivePill("Exported Cash Drawer & Promotions to Excel (.xlsx)");
+}
+
+function exportInventoryExcel() {
+  if (typeof XLSX === 'undefined') {
+    appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
+    return;
+  }
+
+  const cur = getExcelCurrencyTag();
   const data = state.products.map(p => {
     const profit = p.sellPrice - p.costPrice;
     const margin = p.sellPrice > 0 ? ((profit / p.sellPrice) * 100).toFixed(1) + '%' : '0%';
@@ -4192,9 +4614,9 @@ function exportInventoryExcel() {
       "Product Title": p.name,
       "Category": p.category,
       "Unit": p.unit,
-      "Cost Price (LKR)": p.costPrice,
-      "Selling Price (LKR)": p.sellPrice,
-      "Unit Profit (LKR)": profit,
+      [`Cost Price (${cur})`]: p.costPrice,
+      [`Selling Price (${cur})`]: p.sellPrice,
+      [`Unit Profit (${cur})`]: profit,
       "Profit Margin": margin,
       "Current Stock Quantity": p.stock,
       "Reorder Alert Level": p.minStock,
@@ -4212,10 +4634,11 @@ function exportInventoryExcel() {
 
 function exportSalesExcel() {
   if (typeof XLSX === 'undefined') {
-    alert("Excel Engine loading... please try again in a moment.");
+    appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
   }
 
+  const cur = getExcelCurrencyTag();
   const data = state.sales.map(s => ({
     "Invoice Number": s.invoiceNum,
     "Date Time": s.time,
@@ -4224,11 +4647,11 @@ function exportSalesExcel() {
     "Customer": s.customer,
     "Items Count": s.items.length,
     "Payment Method": s.paymentMethod,
-    "Subtotal (LKR)": s.subtotal,
-    "Discount (LKR)": s.discount,
-    "Net Total (LKR)": s.total,
-    "Cost of Goods (LKR)": s.cogs,
-    "Net Profit (LKR)": s.profit
+    [`Subtotal (${cur})`]: s.subtotal,
+    [`Discount (${cur})`]: s.discount,
+    [`Net Total (${cur})`]: s.total,
+    [`Cost of Goods (${cur})`]: s.cogs,
+    [`Net Profit (${cur})`]: s.profit
   }));
 
   const ws = XLSX.utils.json_to_sheet(data);
@@ -4240,10 +4663,11 @@ function exportSalesExcel() {
 
 function exportPurchasesExcel() {
   if (typeof XLSX === 'undefined') {
-    alert("Excel Engine loading... please try again in a moment.");
+    appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
   }
 
+  const cur = getExcelCurrencyTag();
   const data = state.purchases.map(p => ({
     "Date & Time": p.date,
     "PO / Bill Invoice Number": p.invoiceNum,
@@ -4251,8 +4675,8 @@ function exportPurchasesExcel() {
     "Product SKU": p.itemSku,
     "Product Name": p.itemName,
     "Quantity Inward": p.quantity,
-    "Unit Cost (LKR)": p.unitCost,
-    "Total Bill Cost (LKR)": p.totalCost,
+    [`Unit Cost (${cur})`]: p.unitCost,
+    [`Total Bill Cost (${cur})`]: p.totalCost,
     "Paper Bill Attached": p.photoData ? "YES" : "NO"
   }));
 
@@ -4265,10 +4689,11 @@ function exportPurchasesExcel() {
 
 function exportItemPerformanceExcel() {
   if (typeof XLSX === 'undefined') {
-    alert("Excel Engine loading... please try again in a moment.");
+    appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
   }
 
+  const cur = getExcelCurrencyTag();
   const period = document.getElementById('reportPeriodSelect')?.value || '7days';
   const data = state.products.map(p => {
     const m = getItemSalesMetrics(p.sku, period);
@@ -4280,9 +4705,9 @@ function exportItemPerformanceExcel() {
       "Units Sold": m.unitsSold,
       "Unit Sell Price": p.sellPrice,
       "Unit Cost Price": p.costPrice,
-      "Total Revenue (LKR)": m.revenue,
-      "Total Cost (LKR)": m.cogs,
-      "Net Profit (LKR)": m.profit,
+      [`Total Revenue (${cur})`]: m.revenue,
+      [`Total Cost (${cur})`]: m.cogs,
+      [`Net Profit (${cur})`]: m.profit,
       "Profit Margin": m.margin + '%'
     };
   });
@@ -4298,7 +4723,7 @@ function exportItemPerformanceExcel() {
 function handleExcelImport(file) {
   if (!file) return;
   if (typeof XLSX === 'undefined') {
-    alert("Excel Engine loading... please wait.");
+    appAlert("Excel Engine loading... please wait.", "Excel Import");
     return;
   }
 
@@ -4307,24 +4732,28 @@ function handleExcelImport(file) {
     try {
       const data = new Uint8Array(e.target.result);
       const workbook = XLSX.read(data, { type: 'array' });
-      const firstSheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[firstSheetName];
+      const targetSheetName = workbook.SheetNames.find(n => n.toLowerCase().includes('product master')) || workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[targetSheetName];
       const json = XLSX.utils.sheet_to_json(worksheet);
 
       if (!json || json.length === 0) {
-        alert("No records found in spreadsheet.");
+        appAlert("No records found in spreadsheet.", "Excel Import");
         return;
       }
 
+      const cur = getExcelCurrencyTag();
       let updatedCount = 0;
       let addedCount = 0;
 
       json.forEach(row => {
-        const sku = String(row['SKU'] || row['SKU / Barcode'] || row['Barcode'] || row['sku'] || '').trim();
-        const name = String(row['Product Title'] || row['Title'] || row['Name'] || row['name'] || '').trim();
-        const cost = parseFloat(row['Cost Price (LKR)'] || row['Cost'] || row['CostPrice'] || row['costPrice']) || 0;
-        const sell = parseFloat(row['Selling Price (LKR)'] || row['Price'] || row['SellPrice'] || row['sellPrice']) || 0;
-        const stock = parseInt(row['Current Stock Quantity'] || row['Stock'] || row['Quantity'] || row['stock']) || 0;
+        const sku = String(row['SKU'] || row['SKU / Barcode'] || row['Barcode / SKU'] || row['Barcode'] || row['sku'] || '').trim();
+        const name = String(row['Product Title'] || row['Product Name'] || row['Title'] || row['Name'] || row['name'] || '').trim();
+        const cost = parseFloat(row[`Cost Price (${cur})`] || row['Cost Price (LKR)'] || row['Cost Price'] || row['Cost'] || row['CostPrice'] || row['costPrice']) || 0;
+        const sell = parseFloat(row[`Selling Price (${cur})`] || row['Selling Price (LKR)'] || row['Selling Price'] || row['Price'] || row['SellPrice'] || row['sellPrice']) || 0;
+        const stockRaw = row['Current Stock Quantity'] ?? row['Stock'] ?? row['Quantity'] ?? row['stock'];
+        const stock = stockRaw !== undefined && stockRaw !== '' ? parseInt(stockRaw, 10) : NaN;
+        const minStockRaw = row['Reorder Level'] ?? row['Reorder Alert Level'] ?? row['minStock'];
+        const minStock = minStockRaw !== undefined && minStockRaw !== '' ? parseInt(minStockRaw, 10) : 5;
         const category = String(row['Category'] || row['category'] || 'General').trim();
         const unit = String(row['Unit'] || row['unit'] || 'Pcs').trim();
 
@@ -4334,7 +4763,8 @@ function handleExcelImport(file) {
             existing.name = name;
             if (cost > 0) existing.costPrice = cost;
             if (sell > 0) existing.sellPrice = sell;
-            if (stock >= 0) existing.stock = stock;
+            if (!isNaN(stock) && stock >= 0) existing.stock = stock;
+            if (!isNaN(minStock) && minStock >= 0) existing.minStock = minStock;
             existing.category = category;
             existing.unit = unit;
             updatedCount++;
@@ -4410,24 +4840,25 @@ function downloadFullDatabaseBackup() {
 function restoreFullDatabaseBackup(file) {
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = (e) => {
+  reader.onload = async (e) => {
     try {
       const data = JSON.parse(e.target.result);
       if (!data.products || !Array.isArray(data.products)) {
-        alert("Invalid backup file format. Expected a valid CloudPOS backup.");
+        await appAlert("Invalid backup file format. Expected a valid CloudPOS backup.", "Invalid Backup");
         return;
       }
 
-      if (!verifyWebOwnerPin('restore a full database backup')) return;
+      if (!(await verifyWebOwnerPin('restore a full database backup'))) return;
 
-      const confirmed = confirm(
+      const confirmed = await appConfirm(
         `Restore Database from Backup?\n\n` +
         `• Store: ${data.storeSettings?.storeName || 'Store'}\n` +
         `• Created: ${data.createdAt}\n` +
         `• Products: ${data.products.length}\n` +
         `• Sales Invoices: ${data.sales?.length || 0}\n` +
         `• Buying Logs: ${data.purchases?.length || 0}\n\n` +
-        `This will replace existing local data.`
+        `This will replace existing local data.`,
+        'Restore Backup'
       );
       if (!confirmed) return;
 
@@ -4717,10 +5148,10 @@ function renderToastCard(notif) {
     iconColor = 'text-emerald-400';
     badgeBg = 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
   } else if (notif.type === 'inventory') {
-    accentBorder = 'border-sky-500/40';
+    accentBorder = 'border-[var(--accent)]';
     iconName = 'package';
-    iconColor = 'text-sky-400';
-    badgeBg = 'bg-sky-500/15 text-sky-400 border-sky-500/30';
+    iconColor = 'text-accent';
+    badgeBg = 'bg-[var(--surface-raised)] text-accent border-[var(--border)]';
   } else if (notif.type === 'terminal') {
     accentBorder = 'border-[var(--accent)]';
     iconName = 'monitor';
@@ -4912,15 +5343,16 @@ async function requestImmediatePosSync() {
 
 // Prune Older Cloud Bills to Maintain Free Tier (< 500 MB) Limit
 async function pruneCloudBills() {
-  if (!verifyWebOwnerPin('prune older cloud bills from Supabase')) return;
+  if (!(await verifyWebOwnerPin('prune older cloud bills from Supabase'))) return;
 
   const days = parseInt(document.getElementById('cloudRetentionDays')?.value || '30', 10);
   const cutoffDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
-  const confirmed = confirm(
+  const confirmed = await appConfirm(
     `Are you sure you want to prune cloud bills older than ${days} days?\n\n` +
     `• All lifetime transactions remain safely stored in your Windows POS local password-encrypted SQLite database.\n` +
-    `• Only cloud sync copies in Supabase older than ${cutoffDate.slice(0, 10)} will be cleared to save free-tier quota.`
+    `• Only cloud sync copies in Supabase older than ${cutoffDate.slice(0, 10)} will be cleared to save free-tier quota.`,
+    'Prune Cloud Bills'
   );
   if (!confirmed) return;
 
@@ -5009,7 +5441,7 @@ function setupEventListeners() {
   });
 
   // Product Edit Form Submit
-  document.getElementById('productEditForm')?.addEventListener('submit', (e) => {
+  document.getElementById('productEditForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const origSku = document.getElementById('editOriginalSku').value;
     const sku = document.getElementById('editSku').value.trim();
@@ -5022,7 +5454,7 @@ function setupEventListeners() {
     const minStock = parseInt(document.getElementById('editMinStock').value) || 5;
 
     if (!sku || !name) {
-      alert("SKU and Product Name are required!");
+      await appAlert("SKU and Product Name are required!", "Validation");
       return;
     }
 
@@ -5031,11 +5463,12 @@ function setupEventListeners() {
       String(p.sku || '').trim().toLowerCase() !== String(origSku || '').trim().toLowerCase()
     );
     if (duplicate) {
-      alert(`A product with SKU "${sku}" already exists in inventory. Use a unique SKU.`);
+      await appAlert(`A product with SKU "${sku}" already exists in inventory. Use a unique SKU.`, "Duplicate SKU");
       return;
     }
 
     if (origSku) {
+      if (!(await verifyWebOwnerPin(`edit product "${name}"`))) return;
       const item = state.products.find(p => p.sku === origSku);
       if (item) {
         if (!item.priceHistory) item.priceHistory = [];
@@ -5137,6 +5570,18 @@ function setupEventListeners() {
         bytes[i] = byteString.charCodeAt(i);
       }
       const blob = new Blob([bytes], { type: mimeType });
+
+      // Prefer Google Drive (15 GB) Bill_Images/YYYY-MM-DD/ when configured
+      if (isWebDriveConfigured()) {
+        try {
+          const gdriveRef = await uploadWebBillToDrive(blob, mimeType, ext, txNumber);
+          if (gdriveRef) return gdriveRef;
+        } catch (drvErr) {
+          console.warn("Google Drive bill upload warning, falling back:", drvErr);
+        }
+      }
+
+      if (!supabaseClient) return dataUrl;
       const safeName = String(txNumber || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_');
       const path = `bills/${new Date().toISOString().slice(0, 10)}/${safeName}-${Date.now()}.${ext}`;
 
@@ -5469,6 +5914,1813 @@ function setupEventListeners() {
   // Refresh Button
   document.getElementById('refreshDataBtn')?.addEventListener('click', () => {
     renderAllViews();
+    if (state.activeTab === 'pos') renderWebPosView();
     showLivePill('Data refreshed from cloud hub');
   });
 }
+
+// ============================================================
+// 8. WEB POS CHECKOUT & CASHIER POS-ONLY LOCK MODE
+// ============================================================
+let webPosCart = [];
+
+function isWebPosOnlyMode() {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.POS_ONLY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function applyWebPosOnlyModeUI() {
+  const locked = isWebPosOnlyMode();
+  const banner = document.getElementById('webPosOnlyBanner');
+  if (banner) banner.classList.add('hidden');
+
+  // Hide only manager-only tabs when locked (keeps Dashboard, POS Checkout, Inventory, Sales Register, POS Terminals — just like Windows App)
+  document.querySelectorAll('.nav-item').forEach(el => {
+    const tab = el.getAttribute('data-tab');
+    el.classList.toggle('hidden', locked && WEB_MANAGER_ONLY_TABS.has(tab));
+  });
+
+  // Hide/show mobile manager-only nav buttons
+  document.querySelectorAll('#mobileBottomNav .mobile-nav-btn').forEach(btn => {
+    const tab = btn.getAttribute('data-tab');
+    btn.classList.toggle('hidden', locked && WEB_MANAGER_ONLY_TABS.has(tab));
+  });
+
+  // Update sidebar footer role card to match Windows App pnlUser (POS Counter Cashier vs Store Owner)
+  const avatar = document.getElementById('ownerAvatarCircle');
+  const displayName = document.getElementById('ownerDisplayName');
+  const roleSub = document.getElementById('ownerRoleSubtitle');
+  if (locked) {
+    if (avatar) avatar.textContent = 'PC';
+    if (displayName) displayName.textContent = 'POS Counter Cashier';
+    if (roleSub) roleSub.textContent = 'Cashier • Locked Mode';
+  } else {
+    if (typeof applyOwnerProfileToUI === 'function') applyOwnerProfileToUI();
+    if (roleSub) roleSub.textContent = 'Back-Office Admin';
+  }
+
+  const btnSideLock = document.getElementById('btnSidebarPosLock');
+  if (btnSideLock) {
+    btnSideLock.className = locked
+      ? 'btn-primary py-1.5 px-2.5 text-xs flex-shrink-0'
+      : 'btn-secondary py-1.5 px-2.5 text-xs flex-shrink-0';
+    btnSideLock.title = locked ? 'Unlock Store Owner / Manager Mode' : 'Lock to Cashier Mode';
+    btnSideLock.innerHTML = locked
+      ? `<i data-lucide="unlock" class="w-3.5 h-3.5"></i><span class="sidebar-text">Unlock</span>`
+      : `<i data-lucide="lock" class="w-3.5 h-3.5"></i><span class="sidebar-text">Lock</span>`;
+  }
+
+  const btnHdrLock = document.getElementById('btnHeaderPosLock');
+  if (btnHdrLock) {
+    btnHdrLock.className = locked ? 'btn-primary text-xs' : 'btn-secondary text-xs';
+    btnHdrLock.title = locked ? 'Unlock Store Owner / Manager Mode' : 'Lock Web Hub into Cashier Mode';
+    btnHdrLock.innerHTML = locked
+      ? `<i data-lucide="unlock" class="w-3.5 h-3.5"></i><span>Unlock</span>`
+      : `<i data-lucide="lock" class="w-3.5 h-3.5"></i><span>Lock</span>`;
+  }
+
+  const btnOpenPos = document.getElementById('btnHeaderOpenPos');
+  if (btnOpenPos) btnOpenPos.classList.remove('hidden');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function toggleWebPosOnlyMode() {
+  if (isWebPosOnlyMode()) {
+    if (!(await verifyWebOwnerPin('switch to Store Owner / Manager Mode'))) return;
+    localStorage.setItem(STORAGE_KEYS.POS_ONLY, 'false');
+    applyWebPosOnlyModeUI();
+    showLivePill('Unlocked Store Owner / Manager Mode');
+  } else {
+    localStorage.setItem(STORAGE_KEYS.POS_ONLY, 'true');
+    applyWebPosOnlyModeUI();
+    if (WEB_MANAGER_ONLY_TABS.has(state.activeTab)) {
+      switchTab('pos');
+    } else {
+      switchTab(state.activeTab || 'pos');
+    }
+    showLivePill('Cashier Locked Mode Active');
+  }
+}
+
+function renderWebPosView() {
+  const tbody = document.getElementById('webPosCartBody');
+  const emptyBox = document.getElementById('webPosEmptyCart');
+  const countEl = document.getElementById('webPosCartCountLabel');
+  const sumItemsEl = document.getElementById('webPosSummaryItems');
+
+  const totalUnits = webPosCart.reduce((acc, it) => acc + it.qty, 0);
+  if (countEl) countEl.textContent = `${webPosCart.length} items (${totalUnits} units)`;
+  if (sumItemsEl) sumItemsEl.textContent = `Items in Cart: ${webPosCart.length} (${totalUnits} units)`;
+
+  if (tbody && emptyBox) {
+    if (webPosCart.length === 0) {
+      tbody.innerHTML = '';
+      emptyBox.classList.remove('hidden');
+    } else {
+      emptyBox.classList.add('hidden');
+      tbody.innerHTML = webPosCart.map((item, idx) => `
+        <tr>
+          <td class="p-3 font-mono text-accent font-bold">${item.sku}</td>
+          <td class="p-3 font-semibold text-white">
+            <div>${item.name}</div>
+            ${item.promoDisc > 0 ? `<div class="text-[10px] text-amber-400">Promo: -${formatCurrency(item.promoDisc)} / unit</div>` : ''}
+          </td>
+          <td class="p-3 text-right font-mono">${formatCurrency(item.unitPrice)}</td>
+          <td class="p-3 text-center">
+            <div class="inline-flex items-center gap-1.5">
+              <button type="button" onclick="updateWebPosQty(${idx}, -1)" class="btn-secondary px-2 py-0.5 text-xs">-</button>
+              <span class="font-mono font-bold w-6 text-center">${item.qty}</span>
+              <button type="button" onclick="updateWebPosQty(${idx}, 1)" class="btn-secondary px-2 py-0.5 text-xs">+</button>
+            </div>
+          </td>
+          <td class="p-3 text-right font-mono font-bold text-emerald-400">${formatCurrency(item.unitPrice * item.qty)}</td>
+          <td class="p-3 text-center">
+            <button type="button" onclick="removeWebPosItem(${idx})" class="text-rose-400 hover:underline text-xs font-bold">Remove</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  recalculateWebPosSummary();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+let webPosSuggestionIndex = 0;
+
+function findRankedWebProducts(query, maxCount = 10) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const items = (state.products || []).filter(p =>
+    String(p.sku || '').toLowerCase().includes(q) ||
+    String(p.name || '').toLowerCase().includes(q) ||
+    String(p.category || '').toLowerCase().includes(q)
+  );
+  items.sort((a, b) => {
+    const aSku = String(a.sku || '').toLowerCase();
+    const bSku = String(b.sku || '').toLowerCase();
+    const aName = String(a.name || '').toLowerCase();
+    const bName = String(b.name || '').toLowerCase();
+    const aExact = aSku === q ? 1 : 0;
+    const bExact = bSku === q ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+    const aStart = (aSku.startsWith(q) || aName.startsWith(q)) ? 1 : 0;
+    const bStart = (bSku.startsWith(q) || bName.startsWith(q)) ? 1 : 0;
+    if (aStart !== bStart) return bStart - aStart;
+    const aStock = (Number(a.stock) || 0) > 0 ? 1 : 0;
+    const bStock = (Number(b.stock) || 0) > 0 ? 1 : 0;
+    if (aStock !== bStock) return bStock - aStock;
+    return aName.localeCompare(bName);
+  });
+  return items.slice(0, maxCount);
+}
+
+function hideWebPosSuggestions() {
+  const box = document.getElementById('webPosSearchSuggestions');
+  if (box) box.classList.add('hidden');
+}
+
+function renderWebPosSuggestions() {
+  const input = document.getElementById('webPosSearchInput');
+  const box = document.getElementById('webPosSearchSuggestions');
+  if (!input || !box) return;
+  const q = input.value.trim();
+  if (!q) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const matches = findRankedWebProducts(q, 10);
+  if (matches.length === 0) {
+    box.innerHTML = `<div class="px-3 py-2.5 text-xs text-slate-400">No items matching "${q}"</div>`;
+    box.classList.remove('hidden');
+    webPosSuggestionIndex = -1;
+    return;
+  }
+  if (webPosSuggestionIndex < 0 || webPosSuggestionIndex >= matches.length) {
+    webPosSuggestionIndex = 0;
+  }
+  box.innerHTML = matches.map((p, idx) => {
+    const promo = typeof getBestActivePromotionForItem === 'function' ? getBestActivePromotionForItem(p) : null;
+    const unitPrice = promo ? promo.promoPrice : (Number(p.sellPrice) || 0);
+    const stock = Number(p.stock) || 0;
+    const activeCls = idx === webPosSuggestionIndex ? 'bg-slate-800' : 'hover:bg-slate-800';
+    const safeSku = String(p.sku || '').replace(/'/g, "\\'");
+    return `
+      <button type="button" data-pos-sug-idx="${idx}" data-pos-sug-sku="${String(p.sku || '')}" onclick="selectWebPosSuggestion('${safeSku}')" class="w-full px-3 py-2 text-left flex items-center justify-between gap-3 border-b border-slate-800/70 last:border-b-0 transition ${activeCls}">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-white truncate">${p.name}</div>
+          <div class="text-[11px] font-mono text-slate-400 truncate">${p.sku} • ${stock > 0 ? `${stock} ${p.unit || 'Pcs'} in stock` : 'Out of stock'}</div>
+        </div>
+        <div class="text-xs font-mono font-bold text-accent flex-shrink-0">${formatCurrency(unitPrice)}</div>
+      </button>
+    `;
+  }).join('');
+  box.classList.remove('hidden');
+}
+
+function selectWebPosSuggestion(sku) {
+  hideWebPosSuggestions();
+  addProductToWebPosCartBySku(sku);
+  document.getElementById('webPosSearchInput')?.focus();
+}
+
+function handleWebPosSearchKeydown(event) {
+  const box = document.getElementById('webPosSearchSuggestions');
+  const items = box ? Array.from(box.querySelectorAll('[data-pos-sug-sku]')) : [];
+  if (event.key === 'ArrowDown' && items.length > 0) {
+    event.preventDefault();
+    webPosSuggestionIndex = (webPosSuggestionIndex + 1) % items.length;
+    renderWebPosSuggestions();
+  } else if (event.key === 'ArrowUp' && items.length > 0) {
+    event.preventDefault();
+    webPosSuggestionIndex = (webPosSuggestionIndex - 1 + items.length) % items.length;
+    renderWebPosSuggestions();
+  } else if (event.key === 'Escape') {
+    hideWebPosSuggestions();
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    const input = document.getElementById('webPosSearchInput');
+    const q = input ? input.value.trim() : '';
+    if (!q) return;
+    const exact = (state.products || []).find(p => String(p.sku || '').toLowerCase() === q.toLowerCase());
+    if (exact) {
+      selectWebPosSuggestion(exact.sku);
+      return;
+    }
+    if (box && !box.classList.contains('hidden') && items[webPosSuggestionIndex]) {
+      const pickedSku = items[webPosSuggestionIndex].getAttribute('data-pos-sug-sku');
+      if (pickedSku) {
+        selectWebPosSuggestion(pickedSku);
+        return;
+      }
+    }
+    addFirstMatchingPosItem();
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const input = document.getElementById('webPosSearchInput');
+  const box = document.getElementById('webPosSearchSuggestions');
+  if (!box || box.classList.contains('hidden')) return;
+  if (e.target !== input && !box.contains(e.target)) hideWebPosSuggestions();
+});
+
+function addProductToWebPosCartBySku(skuOrQuery) {
+  const q = String(skuOrQuery || '').trim().toLowerCase();
+  if (!q) return;
+  const prod = (state.products || []).find(p => String(p.sku || '').toLowerCase() === q)
+    || findRankedWebProducts(q, 1)[0];
+  if (!prod) {
+    alert(`Product "${skuOrQuery}" not found in catalog.`);
+    return;
+  }
+  const promo = typeof getBestActivePromotionForItem === 'function' ? getBestActivePromotionForItem(prod) : null;
+  const unitPrice = promo ? promo.promoPrice : (Number(prod.sellPrice) || 0);
+  const promoDisc = promo ? Math.max(0, (Number(prod.sellPrice) || 0) - promo.promoPrice) : 0;
+
+  const existing = webPosCart.find(c => c.sku === prod.sku);
+  if (existing) {
+    existing.qty += 1;
+  } else {
+    webPosCart.push({
+      sku: prod.sku,
+      name: prod.name,
+      unit: prod.unit || 'Pcs',
+      costPrice: Number(prod.costPrice) || 0,
+      basePrice: Number(prod.sellPrice) || unitPrice,
+      unitPrice,
+      promoDisc,
+      promoName: promo ? promo.promo.name : '',
+      qty: 1
+    });
+  }
+  hideWebPosSuggestions();
+  const searchEl = document.getElementById('webPosSearchInput');
+  if (searchEl) searchEl.value = '';
+  renderWebPosView();
+}
+
+function addFirstMatchingPosItem() {
+  const searchEl = document.getElementById('webPosSearchInput');
+  const q = searchEl ? searchEl.value.trim() : '';
+  if (!q) return;
+  addProductToWebPosCartBySku(q);
+}
+
+function updateWebPosQty(index, delta) {
+  if (!webPosCart[index]) return;
+  webPosCart[index].qty += delta;
+  if (webPosCart[index].qty <= 0) webPosCart.splice(index, 1);
+  renderWebPosView();
+}
+
+function removeWebPosItem(index) {
+  webPosCart.splice(index, 1);
+  renderWebPosView();
+}
+
+function clearWebPosCart() {
+  webPosCart = [];
+  const discInput = document.getElementById('webPosDiscVal');
+  if (discInput) discInput.value = '0';
+  const tenderEl = document.getElementById('webPosCashTendered');
+  if (tenderEl) tenderEl.value = '';
+  renderWebPosView();
+}
+
+function recalculateWebPosSummary() {
+  const subtotal = webPosCart.reduce((acc, it) => acc + it.unitPrice * it.qty, 0);
+  const taxRate = Number(state.settings.defaultTaxRate) || 0;
+  const discType = document.getElementById('webPosDiscType')?.value || 'PERCENT';
+  const discRaw = parseFloat(document.getElementById('webPosDiscVal')?.value) || 0;
+  const billDisc = discType === 'FIXED'
+    ? Math.min(subtotal, Math.max(0, discRaw))
+    : Math.min(subtotal, subtotal * (Math.min(100, Math.max(0, discRaw)) / 100));
+
+  const taxable = Math.max(0, subtotal - billDisc);
+  const tax = taxable * (taxRate / 100);
+  const grandTotal = taxable + tax;
+
+  const payMethod = document.getElementById('webPosPayMethod')?.value || 'Cash';
+  const tenderedRaw = parseFloat(document.getElementById('webPosCashTendered')?.value);
+  const tendered = payMethod === 'Cash' ? (isNaN(tenderedRaw) ? grandTotal : tenderedRaw) : grandTotal;
+  const change = Math.max(0, tendered - grandTotal);
+
+  const subEl = document.getElementById('webPosSubtotal');
+  const taxLbl = document.getElementById('webPosTaxLabel');
+  const taxEl = document.getElementById('webPosTax');
+  const discEl = document.getElementById('webPosDiscount');
+  const grandEl = document.getElementById('webPosGrandTotal');
+  const chgEl = document.getElementById('webPosChangeDue');
+
+  if (subEl) subEl.textContent = formatCurrency(subtotal);
+  if (taxLbl) taxLbl.textContent = `Tax (${taxRate}%):`;
+  if (taxEl) taxEl.textContent = formatCurrency(tax);
+  if (discEl) discEl.textContent = billDisc > 0 ? `-${formatCurrency(billDisc)}` : formatCurrency(0);
+  if (grandEl) grandEl.textContent = formatCurrency(grandTotal);
+  if (chgEl) chgEl.textContent = formatCurrency(change);
+
+  return { subtotal, billDisc, tax, grandTotal, payMethod, tendered, change };
+}
+
+async function completeWebPosSale() {
+  if (webPosCart.length === 0) {
+    alert('Add at least one item to the basket before completing checkout.');
+    return;
+  }
+  const calc = recalculateWebPosSummary();
+  const customer = document.getElementById('webPosCustomer')?.value.trim() || 'Walk-in Customer';
+  const now = new Date();
+  const invNum = `INV-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
+
+  let totalCogs = 0;
+  const lineItems = webPosCart.map(it => {
+    totalCogs += it.costPrice * it.qty;
+    const prod = state.products.find(p => p.sku === it.sku);
+    if (prod) prod.stock = Math.max(0, (Number(prod.stock) || 0) - it.qty);
+    return {
+      sku: it.sku,
+      name: it.name,
+      qty: it.qty,
+      price: it.basePrice,
+      discount: it.promoDisc * it.qty,
+      promoName: it.promoName
+    };
+  });
+
+  const saleObj = {
+    invoiceNum: invNum,
+    date: getLocalDateStr(now),
+    time: now.toTimeString().slice(0, 5),
+    customer,
+    cashier: state.owner?.name || 'Web POS Cashier',
+    terminal: 'WEB-POS',
+    paymentMethod: calc.payMethod,
+    subtotal: calc.subtotal,
+    discount: calc.billDisc,
+    tax: calc.tax,
+    total: calc.grandTotal,
+    profit: Math.max(0, calc.grandTotal - calc.tax - totalCogs),
+    tendered: calc.tendered,
+    change: calc.change,
+    itemsCount: lineItems.reduce((a, b) => a + b.qty, 0),
+    items: lineItems
+  };
+
+  state.sales.unshift(saleObj);
+  saveStoredItem(STORAGE_KEYS.SALES, state.sales);
+  saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
+
+  if (supabaseClient) {
+    try {
+      await supabaseClient.from('transactions').upsert({
+        transaction_number: invNum,
+        type: 'SALE',
+        item_title: lineItems.map(i => i.name).join(', '),
+        item_sku: lineItems[0]?.sku || '',
+        date: now.toISOString(),
+        contact_name: customer,
+        amount: calc.subtotal,
+        discount: calc.billDisc,
+        tax: calc.tax,
+        total_amount: calc.grandTotal,
+        payment_method: calc.payMethod,
+        cash_tendered: calc.tendered,
+        change_given: calc.change,
+        line_items_json: JSON.stringify(lineItems.map(i => ({
+          Sku: i.sku,
+          Title: i.name,
+          Quantity: i.qty,
+          UnitPrice: i.price,
+          Discount: i.discount
+        }))),
+        synced_by: 'WEB-POS'
+      }, { onConflict: 'transaction_number' });
+
+      for (const it of lineItems) {
+        await supabaseClient.rpc('adjust_item_stock', { p_sku: it.sku, p_delta: -it.qty });
+      }
+      pushRemoteForceSyncCommand().catch(() => {});
+    } catch (err) {
+      console.warn('Web POS Supabase sync warning:', err);
+    }
+  }
+
+  window._lastWebPosInvNum = invNum;
+  clearWebPosCart();
+  renderAllViews();
+  showLivePill(`Sale completed: ${invNum} (${formatCurrency(calc.grandTotal)})`);
+  openReceiptModal(invNum);
+  if (state.settings.autoPrintThermal) {
+    setTimeout(() => {
+      try { printThermalReceipt(invNum, { silentAuto: true }); } catch { }
+    }, 150);
+  }
+}
+
+// ============================================================
+// 9. GOOGLE DRIVE 15 GB BILL PHOTOS & CLOUD CAPACITY MONITOR
+// ============================================================
+const WEB_DRIVE_KEY = 'cloudpos_drive_config';
+let webDriveAccessToken = '';
+let webDriveTokenExpiry = 0;
+
+// Never hardcode OAuth secrets in source; user enters & saves them after signing in.
+const DEFAULT_WEB_DRIVE_CONFIG = {
+  clientId: '',
+  clientSecret: '',
+  refreshToken: ''
+};
+
+function isWebSessionSignedIn() {
+  try {
+    return sessionStorage.getItem('cloudpos_web_signed_in') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadWebDriveConfig() {
+  if (!isWebSessionSignedIn()) return { ...DEFAULT_WEB_DRIVE_CONFIG };
+  try {
+    const saved = JSON.parse(localStorage.getItem(WEB_DRIVE_KEY) || '{}') || {};
+    return {
+      clientId: saved.clientId || '',
+      clientSecret: saved.clientSecret || '',
+      refreshToken: saved.refreshToken || ''
+    };
+  } catch {
+    return { ...DEFAULT_WEB_DRIVE_CONFIG };
+  }
+}
+
+function isWebDriveConfigured() {
+  if (!isWebSessionSignedIn()) return false;
+  const c = loadWebDriveConfig();
+  return Boolean(c.clientId && c.clientSecret && c.refreshToken);
+}
+
+function saveWebDriveConfig() {
+  if (!isWebSessionSignedIn()) {
+    appAlert('Please sign in first before saving Google Drive credentials.', 'Sign In Required');
+    return;
+  }
+  const cfg = {
+    clientId: (document.getElementById('webDriveClientId')?.value || '').trim(),
+    clientSecret: (document.getElementById('webDriveClientSecret')?.value || '').trim(),
+    refreshToken: (document.getElementById('webDriveRefreshToken')?.value || '').trim()
+  };
+  localStorage.setItem(WEB_DRIVE_KEY, JSON.stringify(cfg));
+  webDriveAccessToken = '';
+  webDriveTokenExpiry = 0;
+  showLivePill('Google Drive config saved');
+  refreshWebCloudCapacities();
+}
+
+async function getWebDriveAccessToken(force = false) {
+  if (!force && webDriveAccessToken && Date.now() < webDriveTokenExpiry - 60000) {
+    return webDriveAccessToken;
+  }
+  const c = loadWebDriveConfig();
+  if (!c.clientId || !c.clientSecret || !c.refreshToken) {
+    throw new Error('Google Drive OAuth credentials are not configured in Web Settings.');
+  }
+  const body = new URLSearchParams({
+    client_id: c.clientId,
+    client_secret: c.clientSecret,
+    refresh_token: c.refreshToken,
+    grant_type: 'refresh_token'
+  });
+  const resp = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  });
+  if (!resp.ok) throw new Error(`Drive token refresh failed (${resp.status})`);
+  const data = await resp.json();
+  webDriveAccessToken = data.access_token || '';
+  webDriveTokenExpiry = Date.now() + ((data.expires_in || 3500) * 1000);
+  return webDriveAccessToken;
+}
+
+async function ensureWebDriveFolder(token, name, parentId = '') {
+  const parentClause = parentId ? `'${parentId}' in parents` : `'root' in parents`;
+  const q = encodeURIComponent(`name='${name.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and ${parentClause} and trashed=false`);
+  const listResp = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&pageSize=2`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (listResp.ok) {
+    const ld = await listResp.json();
+    if (ld.files && ld.files.length > 0) return ld.files[0].id;
+  }
+  const meta = parentId
+    ? { name, mimeType: 'application/vnd.google-apps.folder', parents: [parentId] }
+    : { name, mimeType: 'application/vnd.google-apps.folder' };
+  const cResp = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(meta)
+  });
+  if (!cResp.ok) throw new Error(`Failed to create Drive folder ${name}`);
+  const cd = await cResp.json();
+  return cd.id;
+}
+
+async function uploadWebBillToDrive(blob, mimeType, ext, txNumber) {
+  const token = await getWebDriveAccessToken();
+  const rootId = await ensureWebDriveFolder(token, 'Sumithuru_POS_Cloud');
+  const billRootId = await ensureWebDriveFolder(token, 'Bill_Images', rootId);
+  const today = new Date().toISOString().slice(0, 10);
+  const dayId = await ensureWebDriveFolder(token, today, billRootId);
+
+  const safeName = String(txNumber || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const fileName = `${safeName}_${Date.now()}.${ext}`;
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify({ name: fileName, parents: [dayId] })], { type: 'application/json' }));
+  form.append('file', blob, fileName);
+
+  const resp = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form
+  });
+  if (!resp.ok) throw new Error(`Drive upload failed (${resp.status})`);
+  const data = await resp.json();
+  return data.id ? `gdrive://${data.id}` : '';
+}
+
+async function fetchWebDriveBlobUrl(gdriveUri) {
+  const fileId = String(gdriveUri || '').replace(/^gdrive:\/\//i, '').trim();
+  if (!fileId) return '';
+  try {
+    const token = await getWebDriveAccessToken();
+    const resp = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!resp.ok) throw new Error(`Drive fetch failed (${resp.status})`);
+    const blob = await resp.blob();
+    return URL.createObjectURL(blob);
+  } catch (err) {
+    console.warn('Web gdrive:// image fetch error:', err);
+    return '';
+  }
+}
+
+async function refreshWebCloudCapacities() {
+  const sbText = document.getElementById('webSbCapText');
+  const sbBar = document.getElementById('webSbCapBar');
+  const gdText = document.getElementById('webGdCapText');
+  const gdBar = document.getElementById('webGdCapBar');
+
+  if (supabaseClient && sbText && sbBar) {
+    try {
+      const { data, error } = await supabaseClient.rpc('get_cloud_storage_stats');
+      if (!error && data) {
+        const dbBytes = Number(data.db_size_bytes || 0);
+        const dbLimit = Number(data.db_limit_bytes || 524288000);
+        const pct = Math.min(100, (dbBytes * 100) / dbLimit);
+        sbText.textContent = `${(dbBytes / 1048576).toFixed(1)} MB / ${(dbLimit / 1048576).toFixed(0)} MB (${pct.toFixed(1)}%)`;
+        sbBar.style.width = `${pct.toFixed(1)}%`;
+      }
+    } catch { }
+  }
+
+  if (isWebDriveConfigured() && gdText && gdBar) {
+    try {
+      const token = await getWebDriveAccessToken();
+      const resp = await fetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (resp.ok) {
+        const d = await resp.json();
+        const used = Number(d.storageQuota?.usage || 0);
+        const lim = Number(d.storageQuota?.limit || 16106127360) || 16106127360;
+        const pct = Math.min(100, (used * 100) / lim);
+        gdText.textContent = `${(used / 1073741824).toFixed(2)} GB / ${(lim / 1073741824).toFixed(2)} GB (${pct.toFixed(1)}%)`;
+        gdBar.style.width = `${pct.toFixed(1)}%`;
+      }
+    } catch {
+      gdText.textContent = 'Auth Error';
+    }
+  }
+}
+
+function showToast(msg) {
+  if (typeof showLivePill === 'function') showLivePill(msg);
+}
+
+const WEB_ARCHIVE_LOGS_KEY = 'cloudpos_archive_logs';
+const WEB_ARCHIVE_META_KEY = 'cloudpos_archive_meta';
+const WEB_ARCHIVE_CACHE_PREFIX = 'cloudpos_archive_zip_';
+let _webArchiveRunning = false;
+
+function getWebArchiveLogs() {
+  try { return JSON.parse(localStorage.getItem(WEB_ARCHIVE_LOGS_KEY) || '[]'); } catch { return []; }
+}
+
+function appendWebArchiveLog(entry) {
+  const logs = getWebArchiveLogs();
+  logs.unshift({
+    timestamp: new Date().toISOString(),
+    ...entry
+  });
+  localStorage.setItem(WEB_ARCHIVE_LOGS_KEY, JSON.stringify(logs.slice(0, 30)));
+  renderWebArchiveLogs();
+}
+
+function renderWebArchiveLogs() {
+  const box = document.getElementById('webArchiveLogsBox');
+  const statusEl = document.getElementById('webArchiveLastStatus');
+  const logs = getWebArchiveLogs();
+  if (statusEl && logs.length > 0) {
+    const last = logs[0];
+    statusEl.textContent = `${last.status} • ${new Date(last.timestamp).toLocaleString()}`;
+    statusEl.className = last.status === 'Failed' ? 'text-rose-400 font-mono' : 'text-emerald-400 font-mono';
+  }
+  if (!box) return;
+  if (logs.length === 0) {
+    box.innerHTML = '<div class="text-slate-500">No archive runs recorded in this browser yet.</div>';
+    return;
+  }
+  box.innerHTML = logs.slice(0, 12).map(l => {
+    const color = l.status === 'Failed' ? 'text-rose-400' : (l.status === 'DryRun' ? 'text-sky-400' : 'text-emerald-400');
+    return `<div><span class="${color}">[${l.status}]</span> ${new Date(l.timestamp).toLocaleString()} — ${l.message || ''} (Rows: ${l.rows || 0}, Photos: ${l.photos || 0})</div>`;
+  }).join('');
+}
+
+// Pure-JS CRC32 & Single-File ZIP builder / reader (zero external dependencies)
+const _crcTable = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32Bytes(u8) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) c = _crcTable[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function buildSingleFileZipUint8Array(fileName, contentBytes) {
+  const nameBytes = new TextEncoder().encode(fileName);
+  const crc = crc32Bytes(contentBytes);
+  const size = contentBytes.length;
+
+  const localHeader = new Uint8Array(30 + nameBytes.length);
+  const ldv = new DataView(localHeader.buffer);
+  ldv.setUint32(0, 0x04034B50, true);
+  ldv.setUint16(4, 20, true);
+  ldv.setUint16(6, 0x0800, true); // UTF-8
+  ldv.setUint16(8, 0, true); // STORE
+  ldv.setUint16(10, 0, true);
+  ldv.setUint16(12, 0, true);
+  ldv.setUint32(14, crc, true);
+  ldv.setUint32(18, size, true);
+  ldv.setUint32(22, size, true);
+  ldv.setUint16(26, nameBytes.length, true);
+  ldv.setUint16(28, 0, true);
+  localHeader.set(nameBytes, 30);
+
+  const centralHeader = new Uint8Array(46 + nameBytes.length);
+  const cdv = new DataView(centralHeader.buffer);
+  cdv.setUint32(0, 0x02014B50, true);
+  cdv.setUint16(4, 20, true);
+  cdv.setUint16(6, 20, true);
+  cdv.setUint16(8, 0x0800, true);
+  cdv.setUint16(10, 0, true);
+  cdv.setUint16(12, 0, true);
+  cdv.setUint16(14, 0, true);
+  cdv.setUint32(16, crc, true);
+  cdv.setUint32(20, size, true);
+  cdv.setUint32(24, size, true);
+  cdv.setUint16(28, nameBytes.length, true);
+  cdv.setUint16(30, 0, true);
+  cdv.setUint16(32, 0, true);
+  cdv.setUint16(34, 0, true);
+  cdv.setUint16(36, 0, true);
+  cdv.setUint32(38, 0, true);
+  cdv.setUint32(42, 0, true);
+  centralHeader.set(nameBytes, 46);
+
+  const centralOffset = localHeader.length + size;
+  const eocd = new Uint8Array(22);
+  const edv = new DataView(eocd.buffer);
+  edv.setUint32(0, 0x06054B50, true);
+  edv.setUint16(4, 0, true);
+  edv.setUint16(6, 0, true);
+  edv.setUint16(8, 1, true);
+  edv.setUint16(10, 1, true);
+  edv.setUint32(12, centralHeader.length, true);
+  edv.setUint32(16, centralOffset, true);
+  edv.setUint16(20, 0, true);
+
+  const out = new Uint8Array(localHeader.length + size + centralHeader.length + eocd.length);
+  out.set(localHeader, 0);
+  out.set(contentBytes, localHeader.length);
+  out.set(centralHeader, centralOffset);
+  out.set(eocd, centralOffset + centralHeader.length);
+  return out;
+}
+
+async function extractJsonFromZipArrayBuffer(buf) {
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x04034B50) {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  const method = dv.getUint16(8, true);
+  const compSize = dv.getUint32(18, true);
+  const nameLen = dv.getUint16(26, true);
+  const extraLen = dv.getUint16(28, true);
+  const dataStart = 30 + nameLen + extraLen;
+  const payload = bytes.slice(dataStart, dataStart + compSize);
+  if (method === 0) {
+    return JSON.parse(new TextDecoder().decode(payload));
+  }
+  if (method === 8 && typeof DecompressionStream !== 'undefined') {
+    const ds = new DecompressionStream('deflate-raw');
+    const stream = new Blob([payload]).stream().pipeThrough(ds);
+    const text = await new Response(stream).text();
+    return JSON.parse(text);
+  }
+  throw new Error(`Unsupported ZIP compression method: ${method}`);
+}
+
+async function driveFetchWithRetry(url, options = {}, retries = 3) {
+  let delay = 500;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const resp = await fetch(url, options);
+    if (resp.ok) return resp;
+    if ((resp.status === 429 || resp.status >= 500) && attempt < retries) {
+      await new Promise(r => setTimeout(r, delay));
+      delay *= 2;
+      continue;
+    }
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Drive API ${resp.status}: ${errText.slice(0, 180)}`);
+  }
+}
+
+async function uploadWebDriveFile(token, parentId, fileName, mimeType, bytesOrString, existingFileId = null) {
+  const boundary = 'sumithuru_' + Date.now();
+  const meta = existingFileId ? { name: fileName } : { name: fileName, parents: [parentId] };
+  const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`;
+  const tail = `\r\n--${boundary}--`;
+  const bodyBlob = new Blob([head, bytesOrString, tail], { type: `multipart/related; boundary=${boundary}` });
+  const url = existingFileId
+    ? `https://www.googleapis.com/upload/drive/v3/files/${existingFileId}?uploadType=multipart`
+    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+  const resp = await driveFetchWithRetry(url, {
+    method: existingFileId ? 'PATCH' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body: bodyBlob
+  });
+  return resp.json();
+}
+
+async function findWebDriveFile(token, parentId, fileName) {
+  const q = encodeURIComponent(`name='${fileName.replace(/'/g, "\\'")}' and '${parentId}' in parents and trashed=false`);
+  const resp = await driveFetchWithRetry(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,size)`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await resp.json();
+  return (data.files && data.files[0]) || null;
+}
+
+async function downloadWebDriveFileBuffer(token, fileId) {
+  const resp = await driveFetchWithRetry(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return resp.arrayBuffer();
+}
+
+async function runWebArchiveCycle({ dryRun = false } = {}) {
+  if (_webArchiveRunning) {
+    showToast('Archive job is already running...', 'info');
+    return;
+  }
+  if (!supabaseClient) {
+    showToast('Supabase is not connected.', 'error');
+    return;
+  }
+  if (!isWebDriveConfigured()) {
+    showToast('Configure Google Drive OAuth2 credentials first.', 'error');
+    return;
+  }
+
+  _webArchiveRunning = true;
+  const retentionDays = parseInt(document.getElementById('cloudRetentionDays')?.value || '30', 10) || 30;
+  const cutoffIso = new Date(Date.now() - retentionDays * 86400000).toISOString();
+  let migratedPhotos = 0;
+
+  try {
+    showToast(dryRun ? 'Running Web Archive Dry-Run...' : 'Running Archive & Prune to Google Drive...', 'info');
+    const token = await getWebDriveAccessToken();
+    const rootId = await ensureWebDriveFolder(token, 'Sumithuru_POS_Cloud', null);
+    const archivesFolderId = await ensureWebDriveFolder(token, 'Supabase_Archives', rootId);
+    const billRootId = await ensureWebDriveFolder(token, 'Bill_Images', rootId);
+
+    // 1. Fetch transactions older than retentionDays in batches of 500
+    let oldRows = [];
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabaseClient
+        .from('transactions')
+        .select('*')
+        .lt('date', cutoffIso)
+        .order('date', { ascending: true })
+        .range(from, from + 499);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      oldRows = oldRows.concat(data);
+      if (data.length < 500) break;
+      from += 500;
+    }
+
+    // Count legacy Supabase bill photos on those older rows
+    const legacyPhotoRows = oldRows.filter(r => r.proof_image_path && !String(r.proof_image_path).startsWith('gdrive://'));
+
+    if (dryRun) {
+      const minDate = oldRows.length ? String(oldRows[0].date).slice(0, 10) : 'N/A';
+      const maxDate = oldRows.length ? String(oldRows[oldRows.length - 1].date).slice(0, 10) : 'N/A';
+      const msg = `Dry-Run: ${oldRows.length} transactions (${minDate} to ${maxDate}) and ${legacyPhotoRows.length} legacy bill photos older than ${retentionDays} days would be archived. Nothing deleted.`;
+      appendWebArchiveLog({ status: 'DryRun', rows: oldRows.length, photos: legacyPhotoRows.length, message: msg });
+      showToast(msg, 'info');
+      return;
+    }
+
+    // 2. Migrate legacy Supabase bill photos to Drive first
+    for (const r of legacyPhotoRows) {
+      try {
+        let dlPath = String(r.proof_image_path).replace(/^bill-receipts\//, '');
+        if (dlPath.startsWith('http')) {
+          const idx = dlPath.indexOf('/bill-receipts/');
+          if (idx >= 0) dlPath = dlPath.slice(idx + '/bill-receipts/'.length);
+        }
+        const { data: blob, error: dlErr } = await supabaseClient.storage.from('bill-receipts').download(dlPath);
+        if (!dlErr && blob) {
+          const dateFolder = String(r.date || new Date().toISOString()).slice(0, 10);
+          const dayId = await ensureWebDriveFolder(token, dateFolder, billRootId);
+          const ext = dlPath.split('.').pop() || 'jpg';
+          const uploaded = await uploadWebDriveFile(token, dayId, `${r.transaction_number || r.id}.${ext}`, blob.type || 'image/jpeg', blob);
+          if (uploaded?.id) {
+            const gdRef = `gdrive://${uploaded.id}`;
+            r.proof_image_path = gdRef;
+            await supabaseClient.from('transactions').update({ proof_image_path: gdRef }).eq('id', r.id);
+            await supabaseClient.storage.from('bill-receipts').remove([dlPath]);
+            migratedPhotos++;
+          }
+        }
+      } catch (pErr) {
+        console.warn('Photo migration skipped for', r.id, pErr);
+      }
+    }
+
+    if (oldRows.length === 0) {
+      const msg = `No transactions older than ${retentionDays} days found. Migrated ${migratedPhotos} photos.`;
+      appendWebArchiveLog({ status: 'Success', rows: 0, photos: migratedPhotos, message: msg });
+      localStorage.setItem(WEB_ARCHIVE_META_KEY, JSON.stringify({ lastRunUtc: new Date().toISOString() }));
+      showToast(msg, 'success');
+      return;
+    }
+
+    // 3. Package into archive_YYYY-MM-DD_to_YYYY-MM-DD.json -> .zip
+    const minDate = String(oldRows[0].date).slice(0, 10);
+    const maxDate = String(oldRows[oldRows.length - 1].date).slice(0, 10);
+    const jsonName = `archive_${minDate}_to_${maxDate}.json`;
+    const zipName = `archive_${minDate}_to_${maxDate}.zip`;
+    const payloadObj = {
+      archived_at_utc: new Date().toISOString(),
+      from_date: minDate,
+      to_date: maxDate,
+      row_count: oldRows.length,
+      transactions: oldRows
+    };
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(payloadObj));
+    const zipBytes = buildSingleFileZipUint8Array(jsonName, jsonBytes);
+
+    const existingZip = await findWebDriveFile(token, archivesFolderId, zipName);
+    const uploadedZip = await uploadWebDriveFile(token, archivesFolderId, zipName, 'application/zip', zipBytes, existingZip?.id || null);
+    if (!uploadedZip?.id) throw new Error('Zip upload did not return a Drive fileId.');
+
+    // 4. VERIFY BEFORE DELETING: re-download from Drive and check exact row count
+    const verifyBuf = await downloadWebDriveFileBuffer(token, uploadedZip.id);
+    const verifiedObj = await extractJsonFromZipArrayBuffer(verifyBuf);
+    const verifiedRows = Array.isArray(verifiedObj.transactions) ? verifiedObj.transactions : [];
+    if (verifiedRows.length !== oldRows.length) {
+      throw new Error(`Verification mismatch: expected ${oldRows.length} rows, got ${verifiedRows.length}. Aborting delete!`);
+    }
+
+    // 5. Update archive_index.json on Drive
+    const indexFile = await findWebDriveFile(token, archivesFolderId, 'archive_index.json');
+    let indexArr = [];
+    if (indexFile?.id) {
+      try {
+        const idxBuf = await downloadWebDriveFileBuffer(token, indexFile.id);
+        indexArr = JSON.parse(new TextDecoder().decode(idxBuf));
+        if (!Array.isArray(indexArr)) indexArr = [];
+      } catch { indexArr = []; }
+    }
+    indexArr = indexArr.filter(x => x.file_id !== uploadedZip.id && x.file_name !== zipName);
+    indexArr.push({
+      file_name: zipName,
+      file_id: uploadedZip.id,
+      from_date: minDate,
+      to_date: maxDate,
+      row_count: oldRows.length,
+      archived_at_utc: new Date().toISOString()
+    });
+    await uploadWebDriveFile(token, archivesFolderId, 'archive_index.json', 'application/json', JSON.stringify(indexArr, null, 2), indexFile?.id || null);
+
+    // 6. Delete only the verified row IDs from Supabase in batches of 150
+    const ids = oldRows.map(r => r.id).filter(Boolean);
+    for (let i = 0; i < ids.length; i += 150) {
+      const batch = ids.slice(i, i + 150);
+      const { error: delErr } = await supabaseClient.from('transactions').delete().in('id', batch);
+      if (delErr) throw delErr;
+    }
+
+    localStorage.setItem(WEB_ARCHIVE_META_KEY, JSON.stringify({ lastRunUtc: new Date().toISOString() }));
+    const msg = `Archived & verified ${oldRows.length} rows (${zipName}) + ${migratedPhotos} photos to Google Drive.`;
+    appendWebArchiveLog({ status: 'Success', rows: oldRows.length, photos: migratedPhotos, message: msg });
+    showToast(msg, 'success');
+    await refreshWebCloudCapacities();
+    if (typeof fetchCloudData === 'function') await fetchCloudData();
+  } catch (err) {
+    console.error('Web archive error:', err);
+    appendWebArchiveLog({ status: 'Failed', rows: 0, photos: migratedPhotos, message: err.message });
+    showToast('Archive failed (no Supabase rows deleted): ' + err.message, 'error');
+  } finally {
+    _webArchiveRunning = false;
+  }
+}
+
+async function checkWebAutoArchiveSchedule() {
+  try {
+    const enabledEl = document.getElementById('webAutoArchiveEnabled');
+    if (enabledEl && !enabledEl.checked) return;
+    if (!supabaseClient || !isWebDriveConfigured()) return;
+
+    const meta = JSON.parse(localStorage.getItem(WEB_ARCHIVE_META_KEY) || '{}');
+    const lastMs = meta.lastRunUtc ? new Date(meta.lastRunUtc).getTime() : 0;
+    const overdueDays = (Date.now() - lastMs) / 86400000;
+
+    let emergency80 = false;
+    try {
+      const { data: stats } = await supabaseClient.rpc('get_cloud_storage_stats');
+      if (stats && stats.db_limit_bytes > 0) {
+        const pct = (Number(stats.db_size_bytes || 0) * 100) / Number(stats.db_limit_bytes);
+        if (pct >= 80) emergency80 = true;
+      }
+    } catch { }
+
+    if (overdueDays >= 7 || emergency80) {
+      await runWebArchiveCycle({ dryRun: false });
+    }
+  } catch (e) {
+    console.warn('Auto-archive check skipped:', e);
+  }
+}
+
+let _webArchiveIndexCache = null;
+let _webSelectedBundleId = '';
+let _webLoadedArchiveRows = [];
+
+function normalizeWebArchiveEntry(e) {
+  return {
+    file_id: e.file_id || e.FileId || '',
+    file_name: e.file_name || e.FileName || '',
+    from_date: e.from_date || e.FromDate || '',
+    to_date: e.to_date || e.ToDate || '',
+    row_count: Number(e.row_count ?? e.RowCount ?? 0),
+    archived_at_utc: e.archived_at_utc || e.CreatedAtUtc || ''
+  };
+}
+
+function selectWebArchiveBundle(fileId, fromDate, toDate) {
+  _webSelectedBundleId = fileId;
+  const f = document.getElementById('webArchiveFrom');
+  const t = document.getElementById('webArchiveTo');
+  if (f && fromDate) f.value = fromDate;
+  if (t && toDate) t.value = toDate;
+  if (_webArchiveIndexCache) renderWebArchiveBundlesList(_webArchiveIndexCache);
+  loadWebDriveArchives(false);
+}
+
+function renderWebArchiveBundlesList(entries) {
+  const box = document.getElementById('webArchiveBundlesList');
+  if (!box) return;
+  if (!entries || entries.length === 0) {
+    box.innerHTML = '<div class="text-slate-500">No backup bundles uploaded to Google Drive yet.</div>';
+    return;
+  }
+  box.innerHTML = entries
+    .slice()
+    .sort((a, b) => String(b.to_date).localeCompare(String(a.to_date)))
+    .map(e => {
+      const activeCls = _webSelectedBundleId === e.file_id
+        ? 'bg-slate-900 border border-[var(--accent)]'
+        : 'border border-transparent hover:bg-slate-900/80 hover:border-slate-700';
+      return `
+      <div class="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 rounded cursor-pointer transition ${activeCls}"
+           onclick="selectWebArchiveBundle('${e.file_id}', '${e.from_date}', '${e.to_date}')">
+        <span class="text-emerald-400 font-semibold">${e.file_name}</span>
+        <span class="text-slate-300">${e.from_date} → ${e.to_date}</span>
+        <span class="text-accent">${e.row_count} rows</span>
+        <span class="text-slate-500">${e.archived_at_utc ? new Date(e.archived_at_utc).toLocaleString() : ''}</span>
+        <button type="button" class="btn-secondary text-[10px] py-0.5 px-2">Load</button>
+      </div>`;
+    }).join('');
+}
+
+async function refreshWebDriveBundlesList(forceRefresh = false) {
+  if (!isWebDriveConfigured()) return [];
+  if (!forceRefresh && Array.isArray(_webArchiveIndexCache) && _webArchiveIndexCache.length > 0) {
+    renderWebArchiveBundlesList(_webArchiveIndexCache);
+    return _webArchiveIndexCache;
+  }
+  try {
+    const token = await getWebDriveAccessToken();
+    const rootId = await ensureWebDriveFolder(token, 'Sumithuru_POS_Cloud', null);
+    const archivesFolderId = await ensureWebDriveFolder(token, 'Supabase_Archives', rootId);
+    const indexFile = await findWebDriveFile(token, archivesFolderId, 'archive_index.json');
+    if (!indexFile?.id) {
+      _webArchiveIndexCache = [];
+      renderWebArchiveBundlesList([]);
+      return [];
+    }
+    const idxBuf = await downloadWebDriveFileBuffer(token, indexFile.id);
+    const raw = JSON.parse(new TextDecoder().decode(idxBuf));
+    const entries = (Array.isArray(raw) ? raw : []).map(normalizeWebArchiveEntry);
+    _webArchiveIndexCache = entries;
+    renderWebArchiveBundlesList(entries);
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+function renderWebArchiveRowsTable(rows, bundleCount = 0, cacheHits = 0) {
+  const statusEl = document.getElementById('webArchiveViewerStatus');
+  const tbody = document.getElementById('webArchiveTableBody');
+  const fromStr = document.getElementById('webArchiveFrom')?.value || '2000-01-01';
+  const toStr = document.getElementById('webArchiveTo')?.value || '2099-12-31';
+  const query = (document.getElementById('webArchiveSearch')?.value || '').trim().toLowerCase();
+
+  const filtered = (rows || []).filter(r => {
+    const d = String(r.date || r.created_at || '').slice(0, 10);
+    if (d && (d < fromStr || d > toStr)) return false;
+    if (!query) return true;
+    return `${r.transaction_number || ''} ${r.item_title || r.product_title || ''} ${r.item_sku || r.sku || ''} ${r.contact_name || r.customer_name || ''} ${r.details || ''}`.toLowerCase().includes(query);
+  }).sort((a, b) => String(b.date || b.created_at || '').localeCompare(String(a.date || a.created_at || '')));
+
+  if (statusEl) {
+    statusEl.textContent = `Showing ${filtered.length} of ${(rows || []).length} archived rows from ${bundleCount} bundle(s) (${cacheHits} cached locally).`;
+  }
+  if (!tbody) return;
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No archived transactions match this date range / filter.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = filtered.slice(0, 300).map(r => {
+    const photoBtn = r.proof_image_path
+      ? `<button type="button" onclick="openBillPhotoModal('${String(r.proof_image_path).replace(/'/g, "\\'")}', '${String(r.transaction_number || '').replace(/'/g, "\\'")}')" class="text-accent hover:underline text-xs">View</button>`
+      : '<span class="text-slate-600">—</span>';
+    return `<tr>
+      <td class="px-3 py-2 font-mono text-[11px]">${String(r.date || r.created_at || '').slice(0, 16).replace('T', ' ')}</td>
+      <td class="px-3 py-2 font-mono">${r.transaction_number || '—'}</td>
+      <td class="px-3 py-2">${r.type || 'Sale'}</td>
+      <td class="px-3 py-2">${r.item_title || r.product_title || r.details || '—'}</td>
+      <td class="px-3 py-2">${r.payment_method || 'Cash'}</td>
+      <td class="px-3 py-2 text-right font-mono">${formatCurrency(r.total_amount ?? r.amount ?? 0)}</td>
+      <td class="px-3 py-2 text-center">${photoBtn}</td>
+    </tr>`;
+  }).join('');
+}
+
+function filterLoadedWebArchives() {
+  if (_webLoadedArchiveRows.length > 0) {
+    renderWebArchiveRowsTable(_webLoadedArchiveRows, (_webArchiveIndexCache || []).length, 1);
+  }
+}
+
+async function loadWebDriveArchives(forceRefresh = false) {
+  const statusEl = document.getElementById('webArchiveViewerStatus');
+  const tbody = document.getElementById('webArchiveTableBody');
+  if (!isWebDriveConfigured()) {
+    showToast('Configure Google Drive OAuth2 credentials first.', 'error');
+    return;
+  }
+  const fromStr = document.getElementById('webArchiveFrom')?.value || '2000-01-01';
+  const toStr = document.getElementById('webArchiveTo')?.value || '2099-12-31';
+
+  try {
+    if (statusEl) statusEl.textContent = 'Loading archived bundle(s) from Google Drive...';
+    const token = await getWebDriveAccessToken();
+    const entries = await refreshWebDriveBundlesList(forceRefresh);
+    if (!entries || entries.length === 0) {
+      if (statusEl) statusEl.textContent = 'No archive_index.json found on Google Drive yet.';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No archives on Drive yet.</td></tr>';
+      return;
+    }
+
+    const needed = entries.filter(e =>
+      (!e.to_date || e.to_date >= fromStr) && (!e.from_date || e.from_date <= toStr)
+    );
+
+    let allRows = [];
+    let cacheHits = 0;
+    for (const entry of needed) {
+      const cacheKey = WEB_ARCHIVE_CACHE_PREFIX + entry.file_id;
+      let rows = null;
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        if (cached) { rows = JSON.parse(cached); cacheHits++; }
+      } catch { }
+      if (!rows) {
+        if (statusEl) statusEl.textContent = `Downloading ${entry.file_name} (${entry.row_count} rows)...`;
+        const zipBuf = await downloadWebDriveFileBuffer(token, entry.file_id);
+        const parsed = await extractJsonFromZipArrayBuffer(zipBuf);
+        rows = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.transactions) ? parsed.transactions : []);
+        try { localStorage.setItem(cacheKey, JSON.stringify(rows)); } catch { }
+      }
+      allRows = allRows.concat(rows);
+    }
+
+    _webLoadedArchiveRows = allRows;
+    renderWebArchiveRowsTable(allRows, needed.length, cacheHits);
+  } catch (err) {
+    if (statusEl) statusEl.textContent = 'Error loading archives: ' + err.message;
+    showToast('Failed to load Drive archives: ' + err.message, 'error');
+  }
+}
+
+// NETUM Desktop 2D QR / 1D USB HID Scanner + Web POS Keyboard Hotkeys
+function extractWebBarcodeOrQrPayload(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('{') && s.endsWith('}')) {
+    try {
+      const obj = JSON.parse(s);
+      const val = obj.sku || obj.barcode || obj.code || obj.id || obj.item_sku;
+      if (val) return String(val).trim();
+    } catch { }
+  }
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      const p = u.searchParams.get('sku') || u.searchParams.get('barcode') || u.searchParams.get('code');
+      if (p) return p.trim();
+      const seg = u.pathname.split('/').filter(Boolean).pop();
+      if (seg) return seg.trim();
+    } catch { }
+  }
+  return s;
+}
+
+let _hidBuf = '';
+let _hidLastKeyMs = 0;
+
+document.addEventListener('keydown', (e) => {
+  const now = performance.now();
+  const active = document.activeElement;
+  const isTextInput = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT');
+
+  // 1. Web POS Hotkeys (active when on POS tab)
+  if (typeof state !== 'undefined' && state.activeTab === 'pos') {
+    if (e.key === 'F1' || (e.ctrlKey && e.key.toLowerCase() === 'f')) {
+      e.preventDefault();
+      document.getElementById('webPosSearchInput')?.focus();
+      document.getElementById('webPosSearchInput')?.select();
+      return;
+    }
+    if (e.key === 'F2') {
+      e.preventDefault();
+      const sel = document.getElementById('webPosPayMethod');
+      if (sel && sel.options.length) {
+        sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
+        sel.dispatchEvent(new Event('change'));
+        showToast(`Payment: ${sel.value}`, 'info');
+      }
+      return;
+    }
+    if (e.key === 'F3' || (e.ctrlKey && e.key.toLowerCase() === 'd')) {
+      e.preventDefault();
+      document.getElementById('webPosDiscVal')?.focus();
+      document.getElementById('webPosDiscVal')?.select();
+      return;
+    }
+    if (e.key === 'F4' || (e.ctrlKey && e.key.toLowerCase() === 't')) {
+      e.preventDefault();
+      document.getElementById('webPosCashTendered')?.focus();
+      document.getElementById('webPosCashTendered')?.select();
+      return;
+    }
+    if (e.key === 'F6' || (e.ctrlKey && e.key.toLowerCase() === 'p')) {
+      e.preventDefault();
+      if (typeof printCurrentThermalReceipt === 'function') printCurrentThermalReceipt();
+      return;
+    }
+    if (e.key === 'F8') {
+      e.preventDefault();
+      if (typeof completeWebPosSale === 'function') completeWebPosSale();
+      return;
+    }
+    if (e.key === 'F9') {
+      e.preventDefault();
+      if (typeof webPosCart !== 'undefined' && webPosCart.length > 0) {
+        appConfirm('Clear current POS cart?', 'Clear POS Cart').then(ok => {
+          if (ok) clearWebPosCart();
+        });
+      }
+      return;
+    }
+    if (e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (typeof webPosCart !== 'undefined' && webPosCart.length > 0) {
+        e.preventDefault();
+        updateWebPosQty(webPosCart.length - 1, e.key === 'ArrowUp' ? 1 : -1);
+      }
+      return;
+    }
+    if ((e.key === 'Delete' && !isTextInput) || (e.ctrlKey && e.key === 'Delete')) {
+      if (typeof webPosCart !== 'undefined' && webPosCart.length > 0) {
+        e.preventDefault();
+        removeWebPosItem(webPosCart.length - 1);
+      }
+      return;
+    }
+  } else if (e.key === 'F6' || (e.ctrlKey && e.key.toLowerCase() === 'p')) {
+    if (window._activeReceiptInvNum) {
+      e.preventDefault();
+      if (typeof printCurrentThermalReceipt === 'function') printCurrentThermalReceipt();
+      return;
+    }
+  }
+
+  // 2. Global NETUM 2D QR / 1D USB HID Rapid Burst Capture
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (now - _hidLastKeyMs > 75) _hidBuf = '';
+  _hidLastKeyMs = now;
+
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    if (_hidBuf.length >= 4) {
+      const code = extractWebBarcodeOrQrPayload(_hidBuf);
+      _hidBuf = '';
+      const tabSearchMap = {
+        pos: 'webPosSearchInput',
+        inventory: 'inventorySearch',
+        promotions: 'promoSearch',
+        buying: 'buyingSearch',
+        sales: 'salesSearch',
+        terminals: 'terminalSearch',
+        analytics: 'reportItemSearch',
+        settings: 'webArchiveSearch'
+      };
+      const curTab = typeof state !== 'undefined' ? state.activeTab : '';
+      const targetId = tabSearchMap[curTab];
+      const isAnyMappedSearch = active && Object.values(tabSearchMap).includes(active.id);
+      const modalOpen = Boolean(document.querySelector('.modal.active, .modal-backdrop.active, [role="dialog"]:not(.hidden)'));
+
+      if ((!isTextInput && !modalOpen) || isAnyMappedSearch) {
+        e.preventDefault();
+        if (curTab === 'pos' && typeof addProductToWebPosCartBySku === 'function') {
+          addProductToWebPosCartBySku(code);
+        } else {
+          const targetEl = targetId ? document.getElementById(targetId) : (active && active.tagName === 'INPUT' ? active : null);
+          if (targetEl) {
+            targetEl.focus();
+            targetEl.value = code;
+            targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
+      }
+    } else {
+      _hidBuf = '';
+    }
+    return;
+  }
+
+  if (e.key.length === 1) {
+    _hidBuf += e.key;
+  }
+});
+
+// ============================================================
+// IN-APP THEMED DIALOGS (Replaces browser alert/confirm/prompt)
+// ============================================================
+function _openAppDialog({ mode = 'alert', title = 'Notification', message = '', defaultValue = '', icon = 'info' }) {
+  return new Promise(resolve => {
+    const modal = document.getElementById('appDialogModal');
+    const titleEl = document.getElementById('appDialogTitle');
+    const msgEl = document.getElementById('appDialogMessage');
+    const iconEl = document.getElementById('appDialogIcon');
+    const inputWrap = document.getElementById('appDialogInputWrap');
+    const inputEl = document.getElementById('appDialogInput');
+    const cancelBtn = document.getElementById('appDialogCancelBtn');
+    const confirmBtn = document.getElementById('appDialogConfirmBtn');
+    const closeX = document.getElementById('appDialogCloseX');
+
+    if (!modal || !titleEl || !msgEl || !confirmBtn) {
+      resolve(mode === 'confirm' ? true : (mode === 'prompt' ? defaultValue : undefined));
+      return;
+    }
+
+    titleEl.textContent = title;
+    msgEl.textContent = String(message || '');
+    if (iconEl) iconEl.setAttribute('data-lucide', icon);
+    if (inputWrap && inputEl) {
+      if (mode === 'prompt') {
+        inputWrap.classList.remove('hidden');
+        inputEl.value = defaultValue || '';
+      } else {
+        inputWrap.classList.add('hidden');
+      }
+    }
+    if (cancelBtn) {
+      if (mode === 'alert') cancelBtn.classList.add('hidden');
+      else cancelBtn.classList.remove('hidden');
+    }
+    confirmBtn.textContent = mode === 'confirm' ? 'Confirm' : 'OK';
+
+    const cleanup = (val) => {
+      confirmBtn.onclick = null;
+      if (cancelBtn) cancelBtn.onclick = null;
+      if (closeX) closeX.onclick = null;
+      modal.onclick = null;
+      if (inputEl) inputEl.onkeydown = null;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      resolve(val);
+    };
+
+    confirmBtn.onclick = () => cleanup(mode === 'prompt' ? (inputEl?.value ?? '') : (mode === 'confirm' ? true : undefined));
+    if (cancelBtn) cancelBtn.onclick = () => cleanup(mode === 'prompt' ? null : false);
+    if (closeX) closeX.onclick = () => cleanup(mode === 'prompt' ? null : false);
+    modal.onclick = () => { if (mode === 'alert') cleanup(undefined); };
+    if (inputEl) {
+      inputEl.onkeydown = (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); confirmBtn.click(); }
+        if (ev.key === 'Escape') { ev.preventDefault(); cleanup(null); }
+      };
+    }
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    if (mode === 'prompt' && inputEl) setTimeout(() => { inputEl.focus(); inputEl.select(); }, 30);
+    else setTimeout(() => confirmBtn.focus(), 30);
+  });
+}
+
+function appAlert(message, title = 'Notice') {
+  return _openAppDialog({ mode: 'alert', title, message, icon: 'info' });
+}
+window.alert = (msg) => appAlert(String(msg ?? ''), 'Notice');
+
+function appConfirm(message, title = 'Please Confirm') {
+  return _openAppDialog({ mode: 'confirm', title, message, icon: 'help-circle' });
+}
+
+function appPrompt(message, defaultValue = '', title = 'Input Required') {
+  return _openAppDialog({ mode: 'prompt', title, message, defaultValue, icon: 'key-round' });
+}
+
+// ============================================================
+// THERMAL RECEIPT PRINTER (Exact Windows 80mm / 58mm Layout)
+// ============================================================
+function buildThermalReceiptHtml(sale) {
+  const s = state.settings || {};
+  const is58 = (s.receiptPaperWidth || '80mm').includes('58');
+  const widthMm = is58 ? '58mm' : '80mm';
+  const borderStyle = (s.receiptBorderStyle || 'Dashed').toLowerCase();
+  const align = (s.receiptHeaderAlign || 'Center').toLowerCase() === 'left' ? 'left' : 'center';
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  const itemPromoDisc = Number(sale.itemPromoDisc) || items.reduce((a, it) => a + (parseFloat(it.discount) || 0), 0);
+  const billDisc = Number(sale.discount) || 0;
+  const totalDisc = itemPromoDisc + billDisc;
+  const grossSub = Number(sale.grossSubtotal) || items.reduce((a, it) => a + ((parseFloat(it.qty) || 1) * (parseFloat(it.price) || 0)), 0) || sale.subtotal || sale.total || 0;
+
+  const esc = (str) => String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const rowsHtml = items.map(it => {
+    const qty = Number(it.qty) || 1;
+    const price = Number(it.price) || 0;
+    const disc = Number(it.discount) || 0;
+    const net = Math.max(0, qty * price - disc);
+    const promoTag = it.promoName ? `Seasonal Offer (${esc(it.promoName)})` : 'Item Discount';
+    return `
+      <tr>
+        <td style="padding:3px 2px 1px 0;vertical-align:top;font-weight:700;">${esc(it.name || 'Product Sale')}</td>
+        <td style="padding:3px 2px 1px 2px;vertical-align:top;text-align:center;white-space:nowrap;">${qty}</td>
+        <td style="padding:3px 2px 1px 2px;vertical-align:top;text-align:right;white-space:nowrap;">${esc(formatCurrency(price))}</td>
+        <td style="padding:3px 0 1px 2px;vertical-align:top;text-align:right;font-weight:700;white-space:nowrap;">${esc(formatCurrency(net))}</td>
+      </tr>
+      ${disc > 0 ? `<tr><td colspan="3" style="padding:0 0 3px 6px;font-size:${is58 ? '9' : '10'}px;">${promoTag}:</td><td style="padding:0 0 3px 0;text-align:right;font-size:${is58 ? '9' : '10'}px;">-${esc(formatCurrency(disc))}</td></tr>` : ''}`;
+  }).join('');
+
+  const contactParts = [s.phone ? `Tel: ${esc(s.phone)}` : '', s.email ? esc(s.email) : ''].filter(Boolean).join('  |  ');
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Thermal Receipt ${esc(sale.invoiceNum)}</title>
+<style>
+  @page { size: ${widthMm} auto; margin: 2mm; }
+  * { box-sizing: border-box; color: #000 !important; background: #fff !important; }
+  body {
+    width: ${widthMm};
+    margin: 0 auto;
+    padding: 3mm 2mm;
+    font-family: 'Lucida Console', 'Consolas', 'Courier New', monospace;
+    font-size: ${is58 ? '10px' : '11px'};
+    line-height: 1.35;
+  }
+  .sep { border-top: 1.5px ${borderStyle} #000; margin: 6px 0; }
+  .dsep { border-top: 1.5px ${borderStyle} #000; border-bottom: 1.5px ${borderStyle} #000; height: 4px; margin: 6px 0; }
+  .hdr { text-align: ${align}; }
+  table { width: 100%; border-collapse: collapse; }
+  .tot-row td { padding: 1.5px 0; }
+  .grand { font-size: ${is58 ? '13px' : '14px'}; font-weight: 900; }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <div style="font-size:${is58 ? '13px' : '15px'};font-weight:900;text-transform:uppercase;">${esc(s.storeName || 'SUMITHURU ENTERPRISES')}</div>
+    ${s.address ? `<div style="font-size:${is58 ? '9px' : '10px'};">${esc(s.address)}</div>` : ''}
+    ${contactParts ? `<div style="font-size:${is58 ? '9px' : '10px'};">${contactParts}</div>` : ''}
+    ${s.receiptShowTaxId && s.taxId ? `<div style="font-size:${is58 ? '9px' : '10px'};">Tax / VAT Reg ID: ${esc(s.taxId)}</div>` : ''}
+  </div>
+  <div class="dsep"></div>
+  <div style="text-align:center;font-weight:900;font-size:${is58 ? '11px' : '12px'};margin-bottom:4px;">** POS SALES RECEIPT **</div>
+  <div style="font-size:${is58 ? '9.5px' : '10.5px'};">
+    <div><strong>Receipt #:</strong> ${esc(sale.invoiceNum)}</div>
+    <div><strong>Date     :</strong> ${esc(sale.date || '')} ${esc(sale.time || '')}</div>
+    <div><strong>Customer :</strong> ${esc(sale.customer || 'Walk-in Customer')}</div>
+    <div><strong>Payment  :</strong> ${esc(sale.paymentMethod || 'Cash')}</div>
+  </div>
+  <div class="sep"></div>
+  <table>
+    <thead>
+      <tr style="border-bottom:1.5px ${borderStyle} #000;font-size:${is58 ? '9px' : '10px'};">
+        <th style="text-align:left;padding-bottom:2px;">ITEM DESCRIPTION</th>
+        <th style="text-align:center;padding-bottom:2px;">QTY</th>
+        <th style="text-align:right;padding-bottom:2px;">PRICE</th>
+        <th style="text-align:right;padding-bottom:2px;">TOTAL</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="sep"></div>
+  <table>
+    <tr class="tot-row"><td>${itemPromoDisc > 0 ? 'Gross Subtotal' : 'Subtotal'}</td><td style="text-align:right;">${esc(formatCurrency(grossSub))}</td></tr>
+    ${totalDisc > 0 ? `<tr class="tot-row"><td>Total Discounted</td><td style="text-align:right;">-${esc(formatCurrency(totalDisc))}</td></tr>` : ''}
+    <tr class="tot-row grand"><td>NET TOTAL</td><td style="text-align:right;">${esc(formatCurrency(sale.total || 0))}</td></tr>
+    <tr class="tot-row"><td>Paid (${esc(sale.paymentMethod || 'Cash')})</td><td style="text-align:right;">${esc(formatCurrency(sale.tendered || sale.total || 0))}</td></tr>
+    <tr class="tot-row"><td>Change Due</td><td style="text-align:right;">${esc(formatCurrency(sale.change || 0))}</td></tr>
+  </table>
+  <div class="dsep"></div>
+  <div style="text-align:center;font-size:${is58 ? '9px' : '10px'};">
+    ${s.receiptShowAuthBarcode ? `<div style="font-family:monospace;letter-spacing:1.5px;font-weight:700;margin-bottom:3px;">*${esc(sale.invoiceNum)}*</div>` : ''}
+    <div>${esc(s.receiptFooter || 'Thank you for shopping with us!')}</div>
+  </div>
+</body>
+</html>`;
+}
+
+function printThermalReceipt(invNumOrSale, { silentAuto = false } = {}) {
+  try {
+    const sale = typeof invNumOrSale === 'string'
+      ? (state.sales || []).find(s => s.invoiceNum === invNumOrSale)
+      : invNumOrSale;
+    if (!sale) {
+      if (!silentAuto) appAlert('No receipt selected to print.', 'Thermal Print');
+      return;
+    }
+
+    const html = buildThermalReceiptHtml(sale);
+    let frame = document.getElementById('thermalPrintFrame');
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.id = 'thermalPrintFrame';
+      frame.style.position = 'fixed';
+      frame.style.right = '0';
+      frame.style.bottom = '0';
+      frame.style.width = '0';
+      frame.style.height = '0';
+      frame.style.border = '0';
+      frame.style.visibility = 'hidden';
+      document.body.appendChild(frame);
+    }
+
+    const doc = frame.contentWindow?.document;
+    if (!doc) {
+      if (!silentAuto) appAlert('Thermal print frame could not be initialized.', 'Thermal Print');
+      return;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    setTimeout(() => {
+      try {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      } catch {
+        // Silently ignore when printer is unavailable in auto-print mode
+      }
+    }, 120);
+  } catch {
+    // Silently ignore in auto-print mode
+  }
+}
+
+function printCurrentThermalReceipt() {
+  const targetInv = window._activeReceiptInvNum || window._lastWebPosInvNum || (state.sales && state.sales[0]?.invoiceNum);
+  printThermalReceipt(targetInv, { silentAuto: false });
+}
+
+// Web Auto-Fullscreen (PC & Mobile browsers)
+const WEB_FULLSCREEN_PREF_KEY = 'cloudpos_auto_fullscreen';
+
+async function toggleWebFullscreen() {
+  try {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      const el = document.documentElement;
+      if (el.requestFullscreen) await el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      localStorage.setItem(WEB_FULLSCREEN_PREF_KEY, 'true');
+    } else {
+      localStorage.setItem(WEB_FULLSCREEN_PREF_KEY, 'false');
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+  } catch { }
+}
+
+function initWebAutoFullscreen() {
+  if (localStorage.getItem(WEB_FULLSCREEN_PREF_KEY) === 'false') return;
+  const tryEnter = async () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    try {
+      const el = document.documentElement;
+      if (el.requestFullscreen) await el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } catch { }
+  };
+  document.addEventListener('pointerdown', tryEnter, { once: true });
+  document.addEventListener('keydown', tryEnter, { once: true });
+}
+
+// ============================================================
+// ADMIN PIN-PROTECTED EDIT / DELETE FOR PURCHASES & SALES
+// ============================================================
+async function editCurrentPurchaseLog() {
+  const p = window._activePurchaseRecord;
+  if (!p) return;
+  if (!(await verifyWebOwnerPin(`edit purchase "${p.invoiceNum}"`))) return;
+
+  const newSupp = await appPrompt('Supplier Name:', p.supplier || 'General Supplier', 'Edit Purchase Supplier');
+  if (newSupp === null) return;
+  const newQtyStr = await appPrompt('Quantity:', String(p.quantity || 1), 'Edit Purchase Quantity');
+  if (newQtyStr === null) return;
+  const newTotalStr = await appPrompt('Total Cost (LKR):', String(p.totalCost || 0), 'Edit Purchase Total');
+  if (newTotalStr === null) return;
+  const newNotes = await appPrompt('Notes:', p.notes || '', 'Edit Purchase Notes');
+  if (newNotes === null) return;
+
+  const qty = Math.max(1, parseInt(newQtyStr, 10) || p.quantity || 1);
+  const totalCost = Math.max(0, parseFloat(newTotalStr) || 0);
+  p.supplier = newSupp.trim() || 'General Supplier';
+  p.quantity = qty;
+  p.totalCost = totalCost;
+  p.unitCost = qty > 0 ? Math.round((totalCost / qty) * 100) / 100 : totalCost;
+  p.notes = newNotes.trim();
+
+  saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
+  if (supabaseClient && p.invoiceNum) {
+    await supabaseClient.from('transactions').update({
+      contact_name: p.supplier,
+      amount: totalCost,
+      total_amount: totalCost,
+      notes: p.notes
+    }).eq('transaction_number', p.invoiceNum);
+  }
+  closePurchaseVoucherModal();
+  renderAllViews();
+  showLivePill(`Updated purchase ${p.invoiceNum}`);
+}
+
+async function deleteCurrentPurchaseLog() {
+  const p = window._activePurchaseRecord;
+  if (!p) return;
+  closePurchaseVoucherModal();
+  await deletePurchaseLog(p.id);
+}
+
+async function editCurrentSaleRecord() {
+  const invNum = window._activeReceiptInvNum;
+  const sale = (state.sales || []).find(s => s.invoiceNum === invNum);
+  if (!sale) return;
+  if (!(await verifyWebOwnerPin(`edit sale "${sale.invoiceNum}"`))) return;
+
+  const newCust = await appPrompt('Customer Name:', sale.customer || 'Walk-in Customer', 'Edit Sale Customer');
+  if (newCust === null) return;
+  const newPay = await appPrompt('Payment Method (Cash / Credit / Debit Card / Mobile Wallet):', sale.paymentMethod || 'Cash', 'Edit Payment Method');
+  if (newPay === null) return;
+  const newTotalStr = await appPrompt('Net Total (LKR):', String(sale.total || 0), 'Edit Sale Total');
+  if (newTotalStr === null) return;
+
+  const total = Math.max(0, parseFloat(newTotalStr) || 0);
+  sale.customer = newCust.trim() || 'Walk-in Customer';
+  sale.paymentMethod = newPay.trim() || 'Cash';
+  sale.total = total;
+
+  saveStoredItem(STORAGE_KEYS.SALES, state.sales);
+  if (supabaseClient && sale.invoiceNum) {
+    await supabaseClient.from('transactions').update({
+      contact_name: sale.customer,
+      payment_method: sale.paymentMethod,
+      total_amount: total
+    }).eq('transaction_number', sale.invoiceNum);
+  }
+  openReceiptModal(sale.invoiceNum);
+  renderAllViews();
+  showLivePill(`Updated sale ${sale.invoiceNum}`);
+}
+
+async function deleteCurrentSaleRecord() {
+  const invNum = window._activeReceiptInvNum;
+  const sale = (state.sales || []).find(s => s.invoiceNum === invNum);
+  if (!sale) return;
+  if (!(await verifyWebOwnerPin(`delete sale "${sale.invoiceNum}"`))) return;
+  const ok = await appConfirm(`Permanently delete sale "${sale.invoiceNum}" (${formatCurrency(sale.total || 0)})?`, 'Delete Sale Record');
+  if (!ok) return;
+
+  state.sales = state.sales.filter(s => s.invoiceNum !== invNum);
+  saveStoredItem(STORAGE_KEYS.SALES, state.sales);
+  if (supabaseClient && sale.invoiceNum) {
+    await supabaseClient.from('transactions').delete().eq('transaction_number', sale.invoiceNum);
+  }
+  closeReceiptModal();
+  renderAllViews();
+  showLivePill(`Deleted sale ${sale.invoiceNum}`);
+}
+
+async function sha256Hex(str) {
+  const data = new TextEncoder().encode(String(str));
+  if (window.crypto && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return String(str);
+}
+
+function populateWebCredentialInputs() {
+  if (!isWebSessionSignedIn()) return;
+  const c = loadWebDriveConfig();
+  if (document.getElementById('webDriveClientId')) document.getElementById('webDriveClientId').value = c.clientId || '';
+  if (document.getElementById('webDriveClientSecret')) document.getElementById('webDriveClientSecret').value = c.clientSecret || '';
+  if (document.getElementById('webDriveRefreshToken')) document.getElementById('webDriveRefreshToken').value = c.refreshToken || '';
+  if (document.getElementById('setSupabaseUrl')) document.getElementById('setSupabaseUrl').value = state.settings.supabaseUrl || '';
+  if (document.getElementById('setSupabaseAnonKey')) document.getElementById('setSupabaseAnonKey').value = state.settings.supabaseAnonKey || '';
+}
+
+function unlockWebSessionAndCloudServices() {
+  const gate = document.getElementById('webAuthGate');
+  if (gate) gate.classList.add('hidden');
+  populateWebCredentialInputs();
+  initSupabaseClient();
+  setTimeout(refreshWebCloudCapacities, 900);
+  setTimeout(refreshWebDriveBundlesList, 1400);
+  setTimeout(checkWebAutoArchiveSchedule, 3500);
+}
+
+function initWebAuthGate() {
+  const titleEl = document.getElementById('authStoreTitle');
+  if (titleEl && state.settings?.storeName) titleEl.textContent = state.settings.storeName;
+
+  if (isWebSessionSignedIn()) {
+    unlockWebSessionAndCloudServices();
+    return;
+  }
+
+  const gate = document.getElementById('webAuthGate');
+  if (gate) gate.classList.remove('hidden');
+  if (window.lucide) lucide.createIcons();
+}
+
+async function submitWebSignIn(event) {
+  if (event) event.preventDefault();
+  const input = document.getElementById('webAuthPasswordInput');
+  const errEl = document.getElementById('webAuthError');
+  const entered = String(input?.value || '').trim();
+  if (!entered) return;
+
+  const storedHash = localStorage.getItem('cloudpos_web_auth_hash') || '';
+  const ownerPin = String(state.owner?.pin || '1234').trim();
+  let ok = false;
+  if (storedHash) {
+    const enteredHash = await sha256Hex(entered);
+    ok = enteredHash === storedHash || entered === ownerPin;
+  } else {
+    ok = entered === ownerPin;
+    if (ok) {
+      localStorage.setItem('cloudpos_web_auth_hash', await sha256Hex(entered));
+    }
+  }
+
+  if (!ok) {
+    if (errEl) {
+      errEl.textContent = 'Incorrect password. Please try again.';
+      errEl.classList.remove('hidden');
+    }
+    if (input) input.select();
+    return;
+  }
+
+  if (errEl) errEl.classList.add('hidden');
+  if (input) input.value = '';
+  try { sessionStorage.setItem('cloudpos_web_signed_in', '1'); } catch {}
+  unlockWebSessionAndCloudServices();
+  showLivePill('Signed in — Cloud & Drive credentials unlocked');
+}
+
+function signOutWebSession() {
+  try {
+    sessionStorage.removeItem('cloudpos_web_signed_in');
+    sessionStorage.removeItem('cloudpos_owner_unlocked_until');
+  } catch {}
+  webDriveAccessToken = '';
+  webDriveTokenExpiry = 0;
+  supabaseClient = null;
+  if (document.getElementById('webDriveClientId')) document.getElementById('webDriveClientId').value = '';
+  if (document.getElementById('webDriveClientSecret')) document.getElementById('webDriveClientSecret').value = '';
+  if (document.getElementById('webDriveRefreshToken')) document.getElementById('webDriveRefreshToken').value = '';
+  if (document.getElementById('setSupabaseUrl')) document.getElementById('setSupabaseUrl').value = '';
+  if (document.getElementById('setSupabaseAnonKey')) document.getElementById('setSupabaseAnonKey').value = '';
+  const gate = document.getElementById('webAuthGate');
+  if (gate) gate.classList.remove('hidden');
+  const input = document.getElementById('webAuthPasswordInput');
+  if (input) { input.value = ''; input.focus(); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const fromEl = document.getElementById('webArchiveFrom');
+  const toEl = document.getElementById('webArchiveTo');
+  if (fromEl && !fromEl.value) fromEl.value = new Date(Date.now() - 180 * 86400000).toISOString().slice(0, 10);
+  if (toEl && !toEl.value) toEl.value = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  renderWebArchiveLogs();
+  initWebAutoFullscreen();
+  if (isWebSessionSignedIn()) {
+    populateWebCredentialInputs();
+  }
+});

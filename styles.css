@@ -180,6 +180,15 @@
   --accent-hover: #FFFFFF;
   --accent-pressed: #BDBDBD;
   --on-accent: #0D0D0D;
+  --success: #E5E5E5;
+  --warning: #D4D4D4;
+  --danger: #F5F5F5;
+  --on-danger: #0D0D0D;
+  --info: #E5E5E5;
+  --success-surface: #202020;
+  --warning-surface: #202020;
+  --danger-surface: #262626;
+  --info-surface: #202020;
 }
 [data-theme="mono-ink"][data-mode="light"] {
   --bg: #F5F5F4;
@@ -192,6 +201,15 @@
   --accent-hover: #333333;
   --accent-pressed: #000000;
   --on-accent: #FFFFFF;
+  --success: #1A1A1A;
+  --warning: #404040;
+  --danger: #111111;
+  --on-danger: #FFFFFF;
+  --info: #1A1A1A;
+  --success-surface: #ECECEA;
+  --warning-surface: #ECECEA;
+  --danger-surface: #E5E5E3;
+  --info-surface: #ECECEA;
 }
 
 /* ================= SHARED STATUS TOKENS BY MODE ================= */
@@ -435,7 +453,7 @@ code, .font-mono {
   transition: border-color 0.15s ease;
 }
 .card-modern:hover {
-  border-color: var(--accent);
+  border-color: var(--accent) !important;
 }
 
 .hero-gradient-banner {
@@ -711,6 +729,9 @@ html[data-theme] .border-slate-500,
 html[data-theme] .divide-slate-800 > :not([hidden]) ~ :not([hidden]) {
   border-color: var(--border) !important;
 }
+html[data-theme] .ring-slate-800 {
+  --tw-ring-color: var(--border) !important;
+}
 html[data-theme] .text-white,
 html[data-theme] .text-slate-100,
 html[data-theme] .text-slate-200,
@@ -736,15 +757,24 @@ html[data-theme] .bg-blue-600 {
   background-color: var(--accent) !important;
   color: var(--on-accent) !important;
 }
+html[data-theme] .text-accent,
 html[data-theme] .text-blue-400,
-html[data-theme] .text-purple-400 {
+html[data-theme] .text-purple-400,
+html[data-theme] .text-sky-400 {
   color: var(--accent) !important;
 }
-html[data-theme] .bg-purple-500\/15 {
+html[data-theme] .bg-accent-soft,
+html[data-theme] .bg-blue-500\/15,
+html[data-theme] .bg-purple-500\/15,
+html[data-theme] .bg-sky-500\/15 {
   background-color: var(--surface-raised) !important;
 }
+html[data-theme] .border-accent,
+html[data-theme] .border-blue-500\/30,
 html[data-theme] .border-purple-500\/40,
-html[data-theme] .border-purple-500\/30 {
+html[data-theme] .border-purple-500\/30,
+html[data-theme] .border-sky-500\/40,
+html[data-theme] .border-sky-500\/30 {
   border-color: var(--accent) !important;
 }
 html[data-theme] .text-emerald-400,
@@ -760,7 +790,8 @@ html[data-theme] .border-emerald-500\/20 {
   border-color: var(--success) !important;
 }
 html[data-theme] .text-amber-400,
-html[data-theme] .text-amber-300 {
+html[data-theme] .text-amber-300,
+html[data-theme] .text-amber-900 {
   color: var(--warning) !important;
 }
 html[data-theme] .bg-amber-500\/10,
@@ -777,6 +808,10 @@ html[data-theme] .text-red-400 {
 html[data-theme] .bg-rose-500\/10,
 html[data-theme] .bg-red-500\/10 {
   background-color: var(--danger-surface) !important;
+}
+html[data-theme] .bg-red-500 {
+  background-color: var(--accent) !important;
+  color: var(--on-accent) !important;
 }
 html[data-theme] .border-rose-500\/30 {
   border-color: var(--danger) !important;

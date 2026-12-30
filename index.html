@@ -1,12 +1,13 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="graphite" data-mode="dark">
+<html lang="en" data-theme="mono-ink" data-mode="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Sumithuru Enterprises — Store Management System</title>
   
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2216%22 fill=%22%23E8A33D%22/><text x=%2250%%22 y=%2255%%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 font-family=%22sans-serif%22 font-size=%2250%22 font-weight=%22bold%22 fill=%22%231A1408%22>SE</text></svg>">
-  <meta name="theme-color" content="#161513">
+  <meta name="theme-color" content="#0D0D0D">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sumithuru Admin">
@@ -16,7 +17,7 @@
       try {
         var raw = localStorage.getItem('cloudpos_theme_settings');
         var parsed = raw ? JSON.parse(raw) : {};
-        var p = String(parsed.palette || 'graphite').toLowerCase().trim();
+        var p = String(parsed.palette || 'mono-ink').toLowerCase().trim();
         var m = String(parsed.mode || 'dark').toLowerCase().trim() === 'light' ? 'light' : 'dark';
         var map = {
           'webmodern': 'graphite', 'web hub modern': 'graphite', 'purple': 'graphite', 'royal violet': 'graphite', 'sunset': 'graphite', 'sunset amber': 'graphite', 'graphite amber': 'graphite',
@@ -26,7 +27,7 @@
           'terracotta': 'terracotta',
           'teal signal': 'teal-signal', 'teal': 'teal-signal'
         };
-        document.documentElement.setAttribute('data-theme', map[p] || (['graphite','forest','harbor-blue','terracotta','teal-signal','mono-ink'].indexOf(p) >= 0 ? p : 'graphite'));
+        document.documentElement.setAttribute('data-theme', map[p] || (['graphite','forest','harbor-blue','terracotta','teal-signal','mono-ink'].indexOf(p) >= 0 ? p : 'mono-ink'));
         document.documentElement.setAttribute('data-mode', m);
       } catch (e) {}
     })();
@@ -86,6 +87,36 @@
 
   <!-- ================= FLOATING TOAST NOTIFICATION STACK ================= -->
   <div id="toastNotificationStack" class="fixed top-4 right-4 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-3 sm:px-0" aria-live="polite"></div>
+
+  <!-- ================= WEB PASSWORD SIGN-IN GATE ================= -->
+  <div id="webAuthGate" class="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/95 backdrop-blur-md">
+    <div class="modal-card max-w-md w-full p-6 space-y-5 shadow-2xl border border-slate-800">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold text-sm tracking-wider">SE</div>
+        <div>
+          <h2 id="authStoreTitle" class="text-base font-bold text-white uppercase tracking-tight">SUMITHURU ENTERPRISES</h2>
+          <p class="text-xs text-slate-400">Sign in to unlock Cloud Sync &amp; Google Drive credentials</p>
+        </div>
+      </div>
+
+      <form id="webAuthForm" onsubmit="submitWebSignIn(event)" class="space-y-4">
+        <div>
+          <label class="form-label" for="webAuthPasswordInput">Admin / Owner Password</label>
+          <input type="password" id="webAuthPasswordInput" autocomplete="current-password" placeholder="Enter your password (default PIN: 1234)" class="form-input w-full text-sm" required>
+          <p id="webAuthHint" class="text-[11px] text-slate-400 mt-1.5">
+            Credentials are stored locally in your browser after sign-in and never hardcoded in GitHub.
+          </p>
+        </div>
+
+        <p id="webAuthError" class="hidden text-xs text-rose-400 font-medium"></p>
+
+        <button type="submit" class="btn-primary w-full text-xs py-2.5 justify-center">
+          <i data-lucide="unlock" class="w-4 h-4"></i>
+          <span>Sign In &amp; Connect Cloud</span>
+        </button>
+      </form>
+    </div>
+  </div>
 
   <!-- ================= MOBILE HEADER ================= -->
   <header class="md:hidden flex items-center justify-between px-4 py-3 bg-slate-900 border-b border-slate-800 sticky top-0 z-40">
@@ -148,6 +179,11 @@
         <span class="sidebar-text truncate">Dashboard</span>
       </a>
 
+      <a href="#pos" data-tab="pos" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
+        <i data-lucide="shopping-cart" class="w-4 h-4 flex-shrink-0 text-slate-400"></i>
+        <span class="sidebar-text truncate">POS Checkout (Sell)</span>
+      </a>
+
       <a href="#inventory" data-tab="inventory" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
         <i data-lucide="boxes" class="w-4 h-4 flex-shrink-0 text-slate-400"></i>
         <span class="sidebar-text">Inventory</span>
@@ -155,7 +191,7 @@
       </a>
 
       <a href="#promotions" data-tab="promotions" class="nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
-        <i data-lucide="zap" class="w-4 h-4 flex-shrink-0 text-amber-400"></i>
+        <i data-lucide="zap" class="w-4 h-4 flex-shrink-0 text-slate-400"></i>
         <span class="sidebar-text">Seasonal Promos</span>
         <span id="badgeActivePromos" class="sidebar-text ml-auto hidden px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">0 Live</span>
       </a>
@@ -196,26 +232,34 @@
     <!-- Barcode Camera Trigger in Sidebar -->
     <div class="px-3 pb-3">
       <button onclick="openBarcodeScanner('search')" class="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-750 border border-slate-700 text-slate-200 hover:text-white text-xs font-medium flex items-center justify-center gap-2 transition">
-        <i data-lucide="scan" class="w-4 h-4 text-blue-400"></i>
+        <i data-lucide="scan" class="w-4 h-4 text-accent"></i>
         <span class="sidebar-text">Scan Barcode (Camera)</span>
       </button>
     </div>
 
-    <!-- Owner Profile Footer Badge -->
-    <div id="ownerProfileBtn" onclick="openOwnerProfileModal()" class="p-3.5 border-t border-slate-800 bg-slate-900/90 hover:bg-slate-800 cursor-pointer flex items-center justify-between transition group" title="Store Owner Profile & Settings">
-      <div class="flex items-center space-x-3 overflow-hidden">
-        <div id="ownerAvatarCircle" class="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-blue-400 font-bold text-xs flex-shrink-0 group-hover:border-blue-500 transition-colors">
+    <!-- User Role & Lock/Unlock Footer (matches Windows App pnlUser) -->
+    <div class="p-3 border-t border-slate-800 bg-slate-900/90 flex items-center justify-between gap-2">
+      <div id="ownerProfileBtn" onclick="openOwnerProfileModal()" class="flex items-center space-x-2.5 overflow-hidden cursor-pointer hover:opacity-90 transition flex-1 min-w-0" title="Store Owner Profile & Settings">
+        <div id="ownerAvatarCircle" class="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-accent font-bold text-xs flex-shrink-0 transition-colors">
           SO
         </div>
         <div class="sidebar-text truncate">
           <p id="ownerDisplayName" class="text-xs font-semibold text-white leading-tight truncate">Store Owner</p>
-          <p id="ownerDisplayLocation" class="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            <span>Back-Office Admin (Sri Lanka)</span>
+          <p id="ownerDisplayLocation" class="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0"></span>
+            <span id="ownerRoleSubtitle" class="truncate">Back-Office Admin</span>
           </p>
         </div>
       </div>
-      <i data-lucide="chevron-right" class="w-4 h-4 text-slate-500 group-hover:text-slate-300 transition-colors flex-shrink-0"></i>
+      <div class="flex items-center gap-1.5 flex-shrink-0">
+        <button id="btnSidebarPosLock" onclick="toggleWebPosOnlyMode()" class="btn-secondary py-1.5 px-2 text-xs" title="Lock to Cashier Mode">
+          <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+          <span class="sidebar-text">Lock</span>
+        </button>
+        <button id="btnSidebarSignOut" onclick="signOutWebSession()" class="btn-secondary py-1.5 px-2 text-xs" title="Sign Out & Lock Credentials">
+          <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
     </div>
   </aside>
 
@@ -256,20 +300,29 @@
           <span id="liveSalePillText">Terminal 01: Rs. 3,500</span>
         </div>
 
-        <button onclick="triggerImmediatePosSync()" class="filter-pill-yellow text-xs py-1.5 px-3" title="Immediate Bi-Directional POS Cloud Sync">
-          <i data-lucide="zap" class="w-3.5 h-3.5 text-amber-900"></i>
+        <button id="btnHeaderSyncPos" onclick="triggerImmediatePosSync()" class="btn-secondary text-xs py-1.5 px-3" title="Immediate Bi-Directional POS Cloud Sync">
+          <i data-lucide="zap" class="w-3.5 h-3.5 text-accent"></i>
           <span>Sync POS</span>
         </button>
 
-        <button onclick="openPurchaseModal()" class="btn-primary text-xs" title="Record Inward Stock / Supplier Bill">
-          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-          <span>Record Inward Bill</span>
+        <button id="btnHeaderOpenPos" onclick="switchTab('pos')" class="btn-primary text-xs" title="Open Web Point of Sale Checkout">
+          <i data-lucide="shopping-cart" class="w-3.5 h-3.5"></i>
+          <span>Open POS</span>
+        </button>
+
+        <button id="btnHeaderPosLock" onclick="toggleWebPosOnlyMode()" class="btn-secondary text-xs" title="Lock Web Hub into Cashier Mode">
+          <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+          <span>Lock</span>
         </button>
 
         <!-- Notification Center Bell -->
         <button id="btnNotificationBell" onclick="toggleNotificationDropdown()" class="relative p-2 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-full transition" title="Live Sync & Sales Notifications">
           <i data-lucide="bell" class="w-4 h-4"></i>
           <span id="notifBadge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-lg shadow-red-500/30">0</span>
+        </button>
+
+        <button id="btnHeaderFullscreen" type="button" onclick="toggleWebFullscreen()" class="p-2 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-full transition" title="Toggle Fullscreen (Auto-Fullscreen Enabled)">
+          <i data-lucide="maximize-2" class="w-4 h-4"></i>
         </button>
 
         <button id="refreshDataBtn" class="p-2 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-full transition" title="Refresh Data">
@@ -304,6 +357,160 @@
 
     <!-- Scrollable Workspace Tab Container -->
     <div id="workspaceScrollContainer" class="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 space-y-6 scrollbar-thin">
+
+      <!-- ================= TAB: WEB POS CHECKOUT (SELL & POS-ONLY MODE) ================= -->
+      <section id="tab-pos" class="tab-pane hidden space-y-4">
+        <div id="webPosOnlyBanner" class="hidden card-modern p-3 flex flex-wrap items-center justify-between gap-3 border-[var(--accent)]">
+          <div class="flex items-center gap-2.5">
+            <span class="w-2.5 h-2.5 rounded-full" style="background: var(--success);"></span>
+            <span class="text-xs font-bold text-white">Cashier POS-Only Mode Active</span>
+            <span class="text-xs text-slate-400">Admin reports, procurement, and settings are locked.</span>
+          </div>
+          <button onclick="toggleWebPosOnlyMode()" class="btn-secondary text-xs py-1.5 px-3">
+            <i data-lucide="unlock" class="w-3.5 h-3.5"></i>
+            <span>Unlock Admin (PIN)</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          <!-- Left: Barcode Search, Fast-Pick Shelf & Customer Basket -->
+          <div class="xl:col-span-8 space-y-4">
+            <div class="card-modern p-4 space-y-3">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <div class="relative flex-1 min-w-[200px]">
+                  <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                  <input type="text" id="webPosSearchInput" autocomplete="off" placeholder="Scan barcode or search product by name / SKU..." class="form-input pl-9 text-xs" oninput="renderWebPosSuggestions()" onfocus="renderWebPosSuggestions()" onkeydown="handleWebPosSearchKeydown(event)">
+                  <div id="webPosSearchSuggestions" class="hidden absolute left-0 right-0 top-full mt-1 z-50 bg-slate-900 border border-slate-700 rounded-lg overflow-hidden max-h-72 overflow-y-auto scrollbar-thin"></div>
+                </div>
+                <button onclick="addFirstMatchingPosItem()" class="btn-primary text-xs">
+                  <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                  <span>Add to Cart</span>
+                </button>
+                <button onclick="openBarcodeScanner('pos')" class="btn-secondary text-xs">
+                  <i data-lucide="scan" class="w-3.5 h-3.5 text-accent"></i>
+                  <span>Camera Scan</span>
+                </button>
+              </div>
+              <div id="webPosHotkeysBar" class="mt-2.5 pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                <span class="font-semibold text-accent">Hotkeys:</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">F1</kbd> Search</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">F2</kbd> Payment</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">F3</kbd> Discount</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">F4</kbd> Cash</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">F6</kbd> Print</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">F8</kbd> Complete Sale</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">F9</kbd> Clear</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">Ctrl+↑/↓</kbd> Qty</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono">Del</kbd> Remove</span>
+                <span class="ml-auto text-[10px] text-emerald-400">NETUM 2D QR / 1D USB HID Ready</span>
+              </div>
+
+            </div>
+
+            <div class="card-modern overflow-hidden">
+              <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                  <i data-lucide="shopping-cart" class="w-4 h-4 text-accent"></i>
+                  <span>Current Customer Basket / Cart</span>
+                </h3>
+                <span id="webPosCartCountLabel" class="text-xs text-slate-400 font-mono">0 items (0 units)</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="data-table w-full text-left border-collapse">
+                  <thead>
+                    <tr class="border-b border-slate-800">
+                      <th class="p-3">SKU</th>
+                      <th class="p-3">Product Name</th>
+                      <th class="p-3 text-right">Price</th>
+                      <th class="p-3 text-center">Qty</th>
+                      <th class="p-3 text-right">Total</th>
+                      <th class="p-3 text-center">Remove</th>
+                    </tr>
+                  </thead>
+                  <tbody id="webPosCartBody" class="divide-y divide-slate-800 text-xs"></tbody>
+                </table>
+              </div>
+              <div id="webPosEmptyCart" class="p-10 text-center text-xs text-slate-400 space-y-2">
+                <i data-lucide="shopping-cart" class="w-8 h-8 text-slate-500 mx-auto"></i>
+                <p class="font-semibold text-white">Customer Basket is Empty</p>
+                <p>Scan a barcode, search above, or click a Fast-Pick item to begin checkout.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Register Summary & Payment -->
+          <div class="xl:col-span-4 card-modern p-5 space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 class="text-base font-bold text-white">Register Summary</h3>
+                <p id="webPosSummaryItems" class="text-xs text-slate-400">Items in Cart: 0 (0 units)</p>
+              </div>
+              <span class="badge-pill-success">POS Live</span>
+            </div>
+
+            <div class="space-y-1.5 text-xs">
+              <div class="flex justify-between text-slate-400"><span>Subtotal:</span><span id="webPosSubtotal" class="font-mono font-bold text-white">Rs. 0</span></div>
+              <div class="flex justify-between text-slate-400"><span id="webPosTaxLabel">Tax (5%):</span><span id="webPosTax" class="font-mono font-bold text-white">Rs. 0</span></div>
+              <div class="flex justify-between text-slate-400"><span>Discount:</span><span id="webPosDiscount" class="font-mono font-bold text-emerald-400">Rs. 0</span></div>
+            </div>
+
+            <!-- Bill Discount -->
+            <div class="p-3 rounded-lg bg-slate-800 border border-slate-700 space-y-2">
+              <label class="text-[10px] font-bold uppercase tracking-wider text-accent block">Bill Discount (% or Fixed Rs.)</label>
+              <div class="grid grid-cols-2 gap-2">
+                <select id="webPosDiscType" class="form-input text-xs py-1.5" onchange="recalculateWebPosSummary()">
+                  <option value="PERCENT">Percentage (%)</option>
+                  <option value="FIXED">Fixed Amount (Rs.)</option>
+                </select>
+                <input type="number" min="0" step="0.01" id="webPosDiscVal" value="0" class="form-input text-xs font-mono py-1.5" oninput="recalculateWebPosSummary()">
+              </div>
+            </div>
+
+            <!-- Grand Total -->
+            <div class="p-4 rounded-lg bg-slate-800 border border-slate-700">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Payable</span>
+              <span id="webPosGrandTotal" class="text-2xl font-black text-accent font-mono">Rs. 0</span>
+            </div>
+
+            <!-- Payment Details -->
+            <div class="space-y-3 text-xs">
+              <div>
+                <label class="form-label">Payment Method</label>
+                <select id="webPosPayMethod" class="form-input text-xs" onchange="recalculateWebPosSummary()">
+                  <option value="Cash">Cash</option>
+                  <option value="Credit / Debit Card">Credit / Debit Card</option>
+                  <option value="Mobile Wallet">Mobile Wallet (Apple/Google Pay)</option>
+                  <option value="Store Credit">Store Credit</option>
+                </select>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="form-label">Cash Tendered</label>
+                  <input type="number" min="0" step="1" id="webPosCashTendered" placeholder="0" class="form-input text-xs font-mono" oninput="recalculateWebPosSummary()">
+                </div>
+                <div>
+                  <label class="form-label">Change Due</label>
+                  <div id="webPosChangeDue" class="form-input text-xs font-mono font-bold text-emerald-400 flex items-center">Rs. 0</div>
+                </div>
+              </div>
+              <div>
+                <label class="form-label">Customer (Optional)</label>
+                <input type="text" id="webPosCustomer" placeholder="Walk-in Customer" class="form-input text-xs">
+              </div>
+            </div>
+
+            <div class="space-y-2 pt-1">
+              <button onclick="completeWebPosSale()" class="btn-primary w-full py-3 justify-center text-sm">
+                <i data-lucide="shopping-cart" class="w-4 h-4"></i>
+                <span>Complete Sale &amp; View Bill</span>
+              </button>
+              <button onclick="clearWebPosCart()" class="btn-secondary w-full py-2 justify-center text-xs">
+                <span>Clear Cart</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- ================= TAB: DASHBOARD ================= -->
       <section id="tab-dashboard" class="tab-pane space-y-5">
@@ -661,7 +868,7 @@
           </div>
           <div class="card-modern p-4">
             <span class="text-xs text-slate-400 font-medium">Inventory Synchronization</span>
-            <p class="text-xl font-bold text-emerald-400 font-mono mt-1">Automatic</p>
+            <p class="text-xl font-bold text-accent font-mono mt-1">Automatic</p>
             <p class="text-xs text-slate-400 mt-0.5">Stock increases upon saving bill</p>
           </div>
         </div>
@@ -1001,6 +1208,14 @@
             </div>
 
             <div class="space-y-2 pt-3 border-t border-slate-800">
+              <button onclick="exportMasterWorkbookExcel()" class="w-full btn-primary text-xs justify-between">
+                <span class="flex items-center gap-2">
+                  <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                  <span>Export Master POS Workbook (All 9 Sheets .xlsx)</span>
+                </span>
+                <i data-lucide="download" class="w-4 h-4"></i>
+              </button>
+
               <button onclick="exportInventoryExcel()" class="w-full btn-secondary text-xs justify-between">
                 <span class="flex items-center gap-2">
                   <i data-lucide="boxes" class="w-4 h-4 text-blue-400"></i>
@@ -1012,7 +1227,7 @@
               <button onclick="exportSalesExcel()" class="w-full btn-secondary text-xs justify-between">
                 <span class="flex items-center gap-2">
                   <i data-lucide="receipt" class="w-4 h-4 text-slate-300"></i>
-                  <span>Export Sales & Cash Bills (.xlsx)</span>
+                  <span>Export Sales &amp; Cash Bills (.xlsx)</span>
                 </span>
                 <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i>
               </button>
@@ -1021,6 +1236,14 @@
                 <span class="flex items-center gap-2">
                   <i data-lucide="truck" class="w-4 h-4 text-amber-400"></i>
                   <span>Export Inward Buying Logs (.xlsx)</span>
+                </span>
+                <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i>
+              </button>
+
+              <button onclick="exportCashDrawerAndPromosExcel()" class="w-full btn-secondary text-xs justify-between">
+                <span class="flex items-center gap-2">
+                  <i data-lucide="zap" class="w-4 h-4 text-accent"></i>
+                  <span>Export Cash Drawer &amp; Promotions (.xlsx)</span>
                 </span>
                 <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i>
               </button>
@@ -1040,7 +1263,7 @@
                 </div>
               </div>
               <p class="text-xs text-slate-300 leading-relaxed">
-                Upload a `.xlsx` or `.csv` spreadsheet with columns: <code>SKU, Name, CostPrice, SellPrice, Stock, Category</code>.
+                Upload a <code>.xlsx</code> or <code>.csv</code> file (Web format or Windows <strong>Product Master</strong> sheet: <code>SKU / Barcode, Product Name, Cost Price, Selling Price, Stock, Reorder Level, Category</code>).
               </p>
             </div>
 
@@ -1247,6 +1470,11 @@
                 <input type="checkbox" id="setShowAuthBarcode" class="w-4 h-4 rounded text-blue-600 focus:ring-0">
                 <span class="text-xs text-slate-200">Print Verification Barcode on Receipt Footer</span>
               </label>
+
+              <label class="flex items-center gap-3 p-3 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer sm:col-span-2">
+                <input type="checkbox" id="setAutoPrintThermal" class="w-4 h-4 rounded text-blue-600 focus:ring-0">
+                <span class="text-xs text-slate-200">Auto-Print Thermal Bill on Complete Sale (silently ignores if printer unavailable)</span>
+              </label>
             </div>
 
             <div>
@@ -1339,26 +1567,60 @@
               </button>
             </div>
 
-            <!-- Free Tier 500 MB Storage Optimizer & Pruner -->
+            <!-- Free Tier 500 MB + Google Drive 15 GB Capacity Monitor & Optimizer -->
             <div class="p-4 rounded-lg bg-slate-950 border border-slate-800 space-y-3 mt-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h5 class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i>
-                    <span>Supabase Free Tier (500 MB) Optimizer & Cloud Retention</span>
+                    <i data-lucide="shield-check" class="w-4 h-4 text-accent"></i>
+                    <span>Supabase (500 MB) & Google Drive (15 GB) Capacity Monitor</span>
                   </h5>
                   <p class="text-[11px] text-slate-400 mt-0.5">
-                    Prune older cloud transaction records to keep Supabase PostgreSQL permanently within the 500 MB free tier ($0/mo).
+                    Web Hub displays the last 30 days of live cloud records. Older data &amp; bill photos are auto-archived to Google Drive and viewable in the Windows App (Archive Viewer).
                   </p>
                 </div>
-                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 self-start sm:self-auto">Free Tier Unlimited</span>
+                <button type="button" onclick="refreshWebCloudCapacities()" class="btn-secondary text-xs py-1.5 px-3 self-start sm:self-auto">
+                  <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                  <span>Refresh Quota</span>
+                </button>
               </div>
 
-              <div class="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-300 leading-relaxed">
-                <strong>Permanent Local History Protected:</strong> Your physical Windows POS terminal permanently retains 100% of all historical sales, inventory logs, and customer receipts in its local password-encrypted SQLite database. Pruning older cloud records safely frees up your Supabase cloud database quota.
+              <!-- Live Capacity Progress Bars -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="font-semibold text-white">Supabase Database (500 MB)</span>
+                    <span id="webSbCapText" class="font-mono text-slate-300">-- MB / 500 MB</span>
+                  </div>
+                  <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div id="webSbCapBar" class="h-full transition-all duration-300" style="width: 0%; background: var(--accent);"></div>
+                  </div>
+                  <p class="text-[10px] text-slate-400">Emergency auto-archive triggers automatically at 80% (400 MB).</p>
+                </div>
+                <div class="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px]">
+                    <span class="font-semibold text-white">Google Drive Archive (15 GB)</span>
+                    <span id="webGdCapText" class="font-mono text-slate-300">Not Connected</span>
+                  </div>
+                  <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div id="webGdCapBar" class="h-full transition-all duration-300" style="width: 0%; background: var(--accent);"></div>
+                  </div>
+                  <p class="text-[10px] text-slate-400">Stores all bill photos (`Bill_Images/`) &amp; &gt;30-day archives (`Supabase_Archives/`).</p>
+                </div>
+              </div>
+
+              <!-- Optional Web Google Drive OAuth2 Config (for direct browser Bill_Images upload & gdrive:// viewing) -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <input type="text" id="webDriveClientId" placeholder="Drive OAuth Client ID (optional)" class="form-input text-xs font-mono">
+                <input type="password" id="webDriveClientSecret" placeholder="Drive OAuth Client Secret" class="form-input text-xs font-mono">
+                <input type="password" id="webDriveRefreshToken" placeholder="Drive OAuth Refresh Token" class="form-input text-xs font-mono">
               </div>
 
               <div class="flex flex-wrap items-center gap-3 pt-1">
+                <button type="button" onclick="saveWebDriveConfig()" class="btn-secondary text-xs py-1.5 px-3">
+                  <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                  <span>Save Drive Config</span>
+                </button>
                 <div class="flex items-center gap-2">
                   <label class="text-xs text-slate-300 font-medium">Keep In Cloud:</label>
                   <select id="cloudRetentionDays" class="form-input text-xs py-1.5 px-3 w-44">
@@ -1367,10 +1629,78 @@
                     <option value="90">Last 90 Days</option>
                   </select>
                 </div>
+                <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" id="webAutoArchiveEnabled" checked class="rounded border-slate-600 bg-slate-800 text-accent">
+                  <span>Weekly Auto-Archive &amp; 80% Safety Net</span>
+                </label>
+                <button type="button" onclick="runWebArchiveCycle({ dryRun: true })" id="btnWebDryRunArchive" class="btn-secondary text-xs py-1.5 px-3">
+                  <i data-lucide="eye" class="w-3.5 h-3.5 text-sky-400"></i>
+                  <span>Dry-Run Archive</span>
+                </button>
+                <button type="button" onclick="runWebArchiveCycle({ dryRun: false })" id="btnWebArchiveNow" class="btn-primary text-xs py-1.5 px-3">
+                  <i data-lucide="archive" class="w-3.5 h-3.5"></i>
+                  <span>Archive &amp; Prune Now</span>
+                </button>
                 <button type="button" onclick="pruneCloudBills()" id="btnPruneCloudBills" class="btn-secondary text-xs text-rose-400 hover:text-rose-300 border-rose-900/50 hover:bg-rose-950/30 py-1.5 flex items-center gap-1.5">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                   <span>Prune Older Cloud Bills Now</span>
                 </button>
+              </div>
+
+              <!-- Auto-Archive Run Status & Logs -->
+              <div class="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 space-y-1.5">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-semibold text-slate-300">Auto-Archive Run Logs</span>
+                  <span id="webArchiveLastStatus" class="text-slate-400 font-mono">Idle</span>
+                </div>
+                <div id="webArchiveLogsBox" class="max-h-28 overflow-y-auto text-[11px] font-mono text-slate-400 space-y-1">
+                  <div class="text-slate-500">No archive runs recorded in this browser yet.</div>
+                </div>
+              </div>
+
+              <!-- Web Archive Viewer (Google Drive) -->
+              <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-3 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
+                      <i data-lucide="folder-archive" class="w-3.5 h-3.5 text-accent"></i>
+                      <span>Archive Viewer (Google Drive &gt;30 Days)</span>
+                    </h4>
+                    <p class="text-[10px] text-slate-400">Reads <code class="text-slate-300">archive_index.json</code> &amp; downloads only matching <code class="text-slate-300">.zip</code> bundles from Drive.</p>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <input type="date" id="webArchiveFrom" onchange="filterLoadedWebArchives()" class="form-input text-xs py-1 px-2 w-36">
+                    <span class="text-xs text-slate-500">to</span>
+                    <input type="date" id="webArchiveTo" onchange="filterLoadedWebArchives()" class="form-input text-xs py-1 px-2 w-36">
+                    <input type="text" id="webArchiveSearch" oninput="filterLoadedWebArchives()" placeholder="Search Tx#, Item, SKU..." class="form-input text-xs py-1 px-2.5 w-44">
+                    <button type="button" onclick="loadWebDriveArchives(true)" id="btnLoadWebArchives" class="btn-secondary text-xs py-1 px-3">
+                      <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-accent"></i>
+                      <span>Load Archives</span>
+                    </button>
+                  </div>
+                </div>
+                <div id="webArchiveBundlesList" class="rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-[11px] font-mono text-slate-300 space-y-1 max-h-28 overflow-y-auto">
+                  <div class="text-slate-500">Uploaded Drive backup bundles will appear here (auto-checked or click Load Archives).</div>
+                </div>
+                <div id="webArchiveViewerStatus" class="text-[11px] text-slate-400">Select a date range and click Load Archives.</div>
+                <div class="overflow-x-auto max-h-64 border border-slate-800 rounded-lg">
+                  <table class="w-full text-left text-xs">
+                    <thead class="bg-slate-900 text-slate-400 uppercase text-[10px] sticky top-0">
+                      <tr>
+                        <th class="px-3 py-2">Date</th>
+                        <th class="px-3 py-2">Tx #</th>
+                        <th class="px-3 py-2">Type</th>
+                        <th class="px-3 py-2">Item / Details</th>
+                        <th class="px-3 py-2">Payment</th>
+                        <th class="px-3 py-2 text-right">Total</th>
+                        <th class="px-3 py-2 text-center">Bill Photo</th>
+                      </tr>
+                    </thead>
+                    <tbody id="webArchiveTableBody" class="divide-y divide-slate-800/70 text-slate-300">
+                      <tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No archived rows loaded.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -1381,10 +1711,14 @@
   </main>
 
   <!-- ================= MOBILE BOTTOM NAVIGATION ================= -->
-  <nav class="md:hidden fixed bottom-0 inset-x-0 bg-slate-900 border-t border-slate-800 z-40 flex items-center justify-around px-2 py-2">
+  <nav id="mobileBottomNav" class="md:hidden fixed bottom-0 inset-x-0 bg-slate-900 border-t border-slate-800 z-40 flex items-center justify-around px-2 py-2">
     <button onclick="switchTab('dashboard')" class="mobile-nav-btn flex flex-col items-center justify-center p-1.5 rounded-lg text-blue-400" data-tab="dashboard">
       <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
       <span class="text-[10px] font-medium mt-1">Live</span>
+    </button>
+    <button onclick="switchTab('pos')" class="mobile-nav-btn flex flex-col items-center justify-center p-1.5 rounded-lg text-slate-400" data-tab="pos">
+      <i data-lucide="shopping-cart" class="w-5 h-5"></i>
+      <span class="text-[10px] font-medium mt-1">POS</span>
     </button>
     <button onclick="switchTab('inventory')" class="mobile-nav-btn flex flex-col items-center justify-center p-1.5 rounded-lg text-slate-400" data-tab="inventory">
       <i data-lucide="boxes" class="w-5 h-5"></i>
@@ -1623,14 +1957,37 @@
       <form id="productEditForm" class="p-5 space-y-4 overflow-y-auto scrollbar-thin">
         <input type="hidden" id="editOriginalSku">
 
-        <div>
-          <label class="form-label">SKU / Barcode *</label>
-          <div class="flex gap-2">
-            <input type="text" id="editSku" required placeholder="8901001" class="form-input text-xs font-mono flex-1">
+        <div class="space-y-2">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <label class="form-label mb-0">SKU / Barcode *</label>
+            <div class="flex items-center gap-3 text-[11px] text-slate-300">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="radio" name="editBarcodeMode" id="rbBarcodeExisting" value="existing" checked onchange="setWebBarcodeMode('existing')">
+                <span>Use Existing (Pre-printed)</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="radio" name="editBarcodeMode" id="rbBarcodeGenerate" value="generate" onchange="setWebBarcodeMode('generate')">
+                <span>Generate New</span>
+              </label>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <input type="text" id="editSku" required placeholder="Scan pre-printed barcode or generate" oninput="renderWebBarcodePreview()" class="form-input text-xs font-mono flex-1 min-w-[150px]">
             <button type="button" onclick="openBarcodeScanner('editSku')" class="btn-secondary text-xs">
               <i data-lucide="scan" class="w-3.5 h-3.5"></i>
               <span>Scan</span>
             </button>
+            <button type="button" onclick="generateWebProductBarcode()" class="btn-secondary text-xs">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              <span>Generate</span>
+            </button>
+            <button type="button" onclick="printWebProductBarcodeLabel()" class="btn-secondary text-xs">
+              <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+              <span>Print Label</span>
+            </button>
+          </div>
+          <div id="editBarcodePreviewBox" class="hidden bg-white border border-slate-300 rounded-md p-2 flex flex-col items-center justify-center">
+            <svg id="editBarcodeSvg" class="max-w-full h-12"></svg>
           </div>
         </div>
 
@@ -1871,11 +2228,21 @@
       </div>
 
       <!-- Footer Buttons -->
-      <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex items-center justify-between">
-        <button onclick="window.print()" type="button" class="btn-secondary text-xs">
-          <i data-lucide="printer" class="w-3.5 h-3.5"></i>
-          <span>Print Bill</span>
-        </button>
+      <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button onclick="window.print()" type="button" class="btn-secondary text-xs">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+            <span>Print Bill</span>
+          </button>
+          <button onclick="editCurrentPurchaseLog()" type="button" class="btn-secondary text-xs">
+            <i data-lucide="edit-3" class="w-3.5 h-3.5 text-accent"></i>
+            <span>Edit (PIN)</span>
+          </button>
+          <button onclick="deleteCurrentPurchaseLog()" type="button" class="btn-secondary text-xs text-rose-400 border-rose-900/50 hover:bg-rose-950/30">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Delete (PIN)</span>
+          </button>
+        </div>
         <button onclick="closePurchaseVoucherModal()" type="button" class="btn-primary text-xs">
           Close
         </button>
@@ -2002,11 +2369,21 @@
       </div>
 
       <!-- Footer Buttons -->
-      <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex items-center justify-between">
-        <button onclick="window.print()" type="button" class="btn-secondary text-xs">
-          <i data-lucide="printer" class="w-3.5 h-3.5"></i>
-          <span>Print Bill</span>
-        </button>
+      <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button onclick="printCurrentThermalReceipt()" type="button" class="btn-secondary text-xs">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+            <span>Print Thermal Bill (F6)</span>
+          </button>
+          <button onclick="editCurrentSaleRecord()" type="button" class="btn-secondary text-xs">
+            <i data-lucide="edit-3" class="w-3.5 h-3.5 text-accent"></i>
+            <span>Edit (PIN)</span>
+          </button>
+          <button onclick="deleteCurrentSaleRecord()" type="button" class="btn-secondary text-xs text-rose-400 border-rose-900/50 hover:bg-rose-950/30">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Delete (PIN)</span>
+          </button>
+        </div>
         <button onclick="closeReceiptModal()" type="button" class="btn-primary text-xs">
           Close
         </button>
@@ -2057,7 +2434,7 @@
     <div class="bg-slate-900 border border-slate-750 w-full max-w-lg rounded-xl shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]">
       <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900">
         <h3 id="promoModalTitle" class="text-sm font-semibold text-white flex items-center gap-2">
-          <i data-lucide="zap" class="w-4 h-4 text-amber-400"></i>
+          <i data-lucide="zap" class="w-4 h-4 text-accent"></i>
           <span>New Seasonal Offer</span>
         </h3>
         <button onclick="closePromoModal()" class="text-slate-400 hover:text-white p-1">
@@ -2116,6 +2493,7 @@
 
         <div id="promoTargetsWrapper">
           <label id="promoTargetsLabel" class="form-label">Select Products *</label>
+          <input type="text" id="promoTargetSearch" placeholder="Search product name or SKU..." oninput="filterPromoTargetChecklist()" class="form-input w-full text-xs mb-2">
           <div id="promoTargetsChecklist" class="max-h-44 overflow-y-auto p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 text-xs scrollbar-thin"></div>
         </div>
 
@@ -2132,7 +2510,32 @@
     </div>
   </div>
 
+  <!-- ================= IN-APP THEMED DIALOG (REPLACES BROWSER ALERT/CONFIRM/PROMPT) ================= -->
+  <div id="appDialogModal" class="fixed inset-0 z-[100] modal-backdrop hidden items-center justify-center p-4">
+    <div class="modal-card max-w-md w-full overflow-hidden shadow-2xl" onclick="event.stopPropagation()">
+      <div class="px-5 py-3.5 border-b border-slate-800 bg-slate-850 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i id="appDialogIcon" data-lucide="info" class="w-4 h-4 text-accent"></i>
+          <h3 id="appDialogTitle" class="text-sm font-bold text-white">Notification</h3>
+        </div>
+        <button id="appDialogCloseX" type="button" class="text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-3">
+        <p id="appDialogMessage" class="text-xs sm:text-sm text-slate-200 whitespace-pre-line leading-relaxed"></p>
+        <div id="appDialogInputWrap" class="hidden">
+          <input id="appDialogInput" type="text" class="form-input text-xs w-full" placeholder="Enter value...">
+        </div>
+      </div>
+      <div class="px-5 py-3 border-t border-slate-800 bg-slate-850 flex items-center justify-end gap-2">
+        <button id="appDialogCancelBtn" type="button" class="btn-secondary text-xs hidden">Cancel</button>
+        <button id="appDialogConfirmBtn" type="button" class="btn-primary text-xs">OK</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Scripts -->
-  <script src="app.js?v=7.3"></script>
+  <script src="app.js?v=7.4"></script>
 </body>
 </html>
