@@ -2532,16 +2532,12 @@ function renderTerminalCards() {
   }
 
   if (detailedGrid) {
-    const activeTermCfg = typeof getWebActiveTerminalConfig === 'function' ? getWebActiveTerminalConfig() : { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS' };
+    const activeTermCfg = typeof getWebActiveTerminalConfig === 'function' ? getWebActiveTerminalConfig() : { terminalId: 'WEB-POS', terminalName: 'Counter Register (WEB-POS)' };
     const posOnlyLocked = typeof isWebPosOnlyMode === 'function' && isWebPosOnlyMode();
     const activeBadgeEl = document.getElementById('webActiveTerminalBadge');
     if (activeBadgeEl) {
-      activeBadgeEl.textContent = activeTermCfg.mode === 'PARALLEL'
-        ? `Merged → ${activeTermCfg.parentTerminalId} (Shared Drawer)`
-        : `Separate: ${activeTermCfg.terminalId}`;
+      activeBadgeEl.textContent = `${activeTermCfg.terminalName || activeTermCfg.terminalId} (${activeTermCfg.terminalId})`;
     }
-    const btnSplit = document.getElementById('btnWebSplitSeparate');
-    if (btnSplit) btnSplit.classList.toggle('hidden', !(posOnlyLocked && activeTermCfg.mode === 'PARALLEL'));
 
     if (filteredTerminals.length === 0) {
       detailedGrid.innerHTML = `
@@ -2552,14 +2548,8 @@ function renderTerminalCards() {
     } else {
       detailedGrid.innerHTML = filteredTerminals.map(t => {
         const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
-        const isParallel = String(t.id || '').includes('::');
-        const parentId = isParallel ? String(t.id).split('::')[0] : t.id;
         const isSelf = t.id === activeTermCfg.terminalId;
-        const canMerge = posOnlyLocked && isOnline && !isParallel && !isSelf;
-        const canDelete = !posOnlyLocked && !isSelf && (!isOnline || isParallel);
-        const modeBadge = isParallel
-          ? `<span class="badge-pill-warning font-bold">MERGED → ${parentId}</span>`
-          : `<span class="badge-pill-neutral font-bold">SEPARATE DRAWER</span>`;
+        const canDelete = !posOnlyLocked && !isSelf && !isOnline;
         const statusBadge = isOnline
           ? `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>ONLINE</span>`
           : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>OFFLINE</span>`;
@@ -2574,7 +2564,7 @@ function renderTerminalCards() {
             <div class="min-w-0">
               <h4 class="text-sm font-semibold text-white truncate">${t.name}</h4>
               <div class="flex items-center gap-1.5 flex-wrap mt-0.5">
-                ${modeBadge}
+                <span class="badge-pill-neutral font-mono">${t.id}</span>
                 ${isSelf ? `<span class="badge-pill-success font-bold">THIS DEVICE</span>` : ''}
               </div>
             </div>
@@ -2592,7 +2582,7 @@ function renderTerminalCards() {
             <span class="font-medium text-white font-mono">${t.ordersCount}</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-slate-400">${isParallel ? 'Shared Cash Drawer:' : 'Cash in Drawer:'}</span>
+            <span class="text-slate-400">Cash in Drawer:</span>
             <span class="font-medium text-emerald-400 font-mono">${formatCurrency(t.cashInDrawer)}</span>
           </div>
           <div class="flex justify-between">
@@ -2607,12 +2597,10 @@ function renderTerminalCards() {
             <span class="text-sm font-bold text-white font-mono">${formatCurrency(t.grossTotal)}</span>
           </div>
           <div class="flex items-center gap-1.5">
-            ${canMerge ? `
-              <button type="button" onclick="joinWebParallelTerminal('${t.id}')" class="btn-primary text-xs py-1.5 px-2.5">
-                <i data-lucide="git-merge" class="w-3 h-3"></i>
-                <span>Merge (Same Drawer)</span>
-              </button>
-            ` : ''}
+            <button type="button" onclick="renameWebTerminal('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5" title="Rename Terminal">
+              <i data-lucide="edit-3" class="w-3 h-3"></i>
+              <span>Rename</span>
+            </button>
             ${canDelete ? `
               <button type="button" onclick="deleteWebTerminal('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5 text-rose-400 hover:text-rose-300" title="Remove Terminal">
                 <i data-lucide="trash-2" class="w-3 h-3"></i>
@@ -2637,8 +2625,6 @@ function renderTerminalCards() {
     } else {
       tableBody.innerHTML = filteredTerminals.map(t => {
         const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
-        const isParallel = String(t.id || '').includes('::');
-        const parentId = isParallel ? String(t.id).split('::')[0] : t.id;
         const dotColor = isOnline ? 'bg-emerald-500' : 'bg-rose-500';
         const statusBadge = isOnline
           ? `<span class="badge-success">ONLINE</span>`
@@ -2650,7 +2636,7 @@ function renderTerminalCards() {
           <div class="flex items-center gap-2">
             <span class="w-1.5 h-1.5 rounded-full ${dotColor}"></span>
             <span>${t.name}</span>
-            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">${isParallel ? `PARALLEL → ${parentId}` : 'SEPARATE'}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">${t.id}</span>
           </div>
         </td>
         <td class="text-slate-200">${t.cashier}</td>
@@ -6094,10 +6080,16 @@ function getWebActiveTerminalConfig() {
     const raw = localStorage.getItem(WEB_TERMINAL_CFG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.terminalId) return parsed;
+      if (parsed && parsed.terminalId) {
+        const cleanId = String(parsed.terminalId).split('::')[0] || 'WEB-POS';
+        return {
+          terminalId: cleanId,
+          terminalName: parsed.terminalName || `Counter Register (${cleanId})`
+        };
+      }
     }
   } catch {}
-  return { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS', deviceSessionId: 'W01' };
+  return { terminalId: 'WEB-POS', terminalName: 'Counter Register (WEB-POS)' };
 }
 
 function saveWebActiveTerminalConfig(cfg) {
@@ -6108,18 +6100,16 @@ async function sendWebTerminalHeartbeat(overrideDrawerCash) {
   if (!supabaseClient) return;
   try {
     const cfg = getWebActiveTerminalConfig();
-    const isParallel = cfg.mode === 'PARALLEL';
-    const parentTerm = (state.terminals || []).find(t => t.id === cfg.parentTerminalId);
     const selfTerm = (state.terminals || []).find(t => t.id === cfg.terminalId);
     const cashier = state.owner?.name || 'Web POS Cashier';
     const drawerCash = overrideDrawerCash != null
       ? Number(overrideDrawerCash)
-      : (isParallel ? (Number(parentTerm?.cashInDrawer) || 0) : (Number(selfTerm?.cashInDrawer) || 0));
+      : (Number(selfTerm?.cashInDrawer) || 0);
 
     await supabaseClient.from('terminals').upsert({
       terminal_id: cfg.terminalId,
-      terminal_name: isParallel ? `Parallel (${cfg.deviceSessionId}) → ${cfg.parentTerminalId}` : `Counter Register (${cfg.terminalId})`,
-      cashier_name: isParallel ? `${cashier} • Parallel on ${cfg.parentTerminalId}` : cashier,
+      terminal_name: cfg.terminalName || selfTerm?.name || `Counter Register (${cfg.terminalId})`,
+      cashier_name: cashier,
       status: 'ONLINE',
       today_sales_count: Number(selfTerm?.ordersCount) || 0,
       today_revenue: Number(selfTerm?.grossTotal) || 0,
@@ -6129,66 +6119,30 @@ async function sendWebTerminalHeartbeat(overrideDrawerCash) {
   } catch {}
 }
 
-function getWebDeviceSessionId() {
-  try {
-    let id = localStorage.getItem('cloudpos_web_device_id');
-    if (!id) {
-      id = 'WEB-' + Math.random().toString(16).slice(2, 5).toUpperCase();
-      localStorage.setItem('cloudpos_web_device_id', id);
-    }
-    return id;
-  } catch {
-    return 'WEB-01';
+async function renameWebTerminal(terminalId) {
+  const cfg = getWebActiveTerminalConfig();
+  const targetTerm = (state.terminals || []).find(t => t.id === terminalId);
+  const currentName = targetTerm?.name || (terminalId === cfg.terminalId ? cfg.terminalName : `Counter Register (${terminalId})`);
+  const nextName = window.prompt(`Enter new name for terminal ${terminalId}:`, currentName);
+  if (!nextName || !nextName.trim()) return;
+  const cleanName = nextName.trim();
+
+  if (targetTerm) targetTerm.name = cleanName;
+  if (terminalId === cfg.terminalId) {
+    saveWebActiveTerminalConfig({ terminalId: cfg.terminalId, terminalName: cleanName });
   }
+  if (supabaseClient) {
+    try {
+      await supabaseClient.from('terminals').update({ terminal_name: cleanName }).eq('terminal_id', terminalId);
+    } catch {}
+  }
+  renderTerminals();
+  showLivePill(`Renamed ${terminalId} to "${cleanName}"`);
 }
 
-async function joinWebParallelTerminal(parentTerminalId) {
-  const cleanParent = String(parentTerminalId || '').split('::')[0].trim();
-  if (!cleanParent) return;
-  const sessId = getWebDeviceSessionId();
-  const deviceId = `${cleanParent}::${sessId}`;
-  const parent = (state.terminals || []).find(t => t.id === cleanParent);
-  const cfg = { mode: 'PARALLEL', terminalId: deviceId, parentTerminalId: cleanParent, deviceSessionId: sessId };
-  saveWebActiveTerminalConfig(cfg);
-
-  if (!state.terminals) state.terminals = [];
-  if (!state.terminals.find(t => t.id === deviceId)) {
-    state.terminals.push({
-      id: deviceId,
-      name: `Merged (${sessId}) → ${cleanParent}`,
-      location: 'Web Parallel Counter',
-      cashier: `${state.owner?.name || 'Web POS Cashier'} • Merged on ${cleanParent}`,
-      status: 'ONLINE',
-      ordersCount: 0,
-      cashInDrawer: Number(parent?.cashInDrawer) || 0,
-      cardTotal: 0,
-      grossTotal: 0,
-      lastTxTime: 'Just now'
-    });
-  }
-  await sendWebTerminalHeartbeat(parent?.cashInDrawer || 0);
-  renderTerminals();
-  showLivePill(`Merged with ${cleanParent} (Shared Cash Drawer)`);
-  await switchTab('pos');
-}
-
-async function splitWebToSeparateTerminal() {
-  const prevCfg = getWebActiveTerminalConfig();
-  if (prevCfg.mode === 'PARALLEL' && prevCfg.terminalId.includes('::')) {
-    if (supabaseClient) {
-      try {
-        await supabaseClient.from('terminals').delete().eq('terminal_id', prevCfg.terminalId);
-      } catch {}
-    }
-    state.terminals = (state.terminals || []).filter(t => t.id !== prevCfg.terminalId);
-  }
-
-  const cfg = { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS', deviceSessionId: getWebDeviceSessionId() };
-  saveWebActiveTerminalConfig(cfg);
-  await sendWebTerminalHeartbeat();
-  renderTerminals();
-  showLivePill('Switched back to Separate Web POS (Own Cash Drawer)');
-  await switchTab('pos');
+function renameActiveWebTerminal() {
+  const cfg = getWebActiveTerminalConfig();
+  return renameWebTerminal(cfg.terminalId);
 }
 
 async function deleteWebTerminal(terminalId) {
@@ -6207,17 +6161,16 @@ async function deleteWebTerminal(terminalId) {
 function openWebTerminalDetails(terminalId) {
   const t = (state.terminals || []).find(x => x.id === terminalId);
   if (!t) return;
-  const isParallel = String(t.id || '').includes('::');
-  const parentId = isParallel ? String(t.id).split('::')[0] : t.id;
   const recentBills = (state.sales || [])
-    .filter(s => (s.terminal || '') === t.id || (s.terminal || '') === parentId)
+    .filter(s => (s.terminal || '') === t.id)
     .slice(0, 5)
     .map(s => `• ${s.invoiceNum}: ${formatCurrency(s.total)} (${s.paymentMethod || 'Cash'})`)
     .join('\n');
 
   const msg =
     `Terminal ID: ${t.id}\n` +
-    `Mode: ${isParallel ? `PARALLEL → ${parentId} (Shared Cash Drawer)` : 'SEPARATE TERMINAL (Own Cash Drawer)'}\n` +
+    `Terminal Name: ${t.name}\n` +
+    `Mode: Independent Terminal (Shared Inventory)\n` +
     `Status: ${t.status || 'OFFLINE'}\n` +
     `Active Cashier: ${t.cashier || 'POS Cashier'}\n` +
     `Bills Processed: ${t.ordersCount || 0}\n` +
@@ -6638,11 +6591,9 @@ async function completeWebPosSale() {
     }
   }
 
-  const termCfg = typeof getWebActiveTerminalConfig === 'function' ? getWebActiveTerminalConfig() : { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS' };
-  const isParallelMode = termCfg.mode === 'PARALLEL';
-  const effectiveTermId = isParallelMode ? termCfg.parentTerminalId : termCfg.terminalId;
+  const termCfg = typeof getWebActiveTerminalConfig === 'function' ? getWebActiveTerminalConfig() : { terminalId: 'WEB-POS' };
+  const effectiveTermId = termCfg.terminalId || 'WEB-POS';
   const activeTerm = (state.terminals || []).find(t => t.id === effectiveTermId) || (state.terminals || []).find(t => t.id === 'WEB-POS') || (state.terminals || [])[0] || null;
-  const selfParallelTerm = isParallelMode ? (state.terminals || []).find(t => t.id === termCfg.terminalId) : null;
 
   const customer = document.getElementById('webPosCustomer')?.value.trim() || 'Walk-in Customer';
   const now = new Date();
@@ -6706,13 +6657,6 @@ async function completeWebPosSale() {
     }
     activeTerm.lastTxTime = 'Just now';
   }
-  if (selfParallelTerm && activeTerm) {
-    selfParallelTerm.ordersCount = (Number(selfParallelTerm.ordersCount) || 0) + 1;
-    selfParallelTerm.grossTotal = (Number(selfParallelTerm.grossTotal) || 0) + calc.grandTotal;
-    selfParallelTerm.cashInDrawer = activeTerm.cashInDrawer;
-    if (calc.payMethod !== 'Cash') selfParallelTerm.cardTotal = (Number(selfParallelTerm.cardTotal) || 0) + calc.grandTotal;
-    selfParallelTerm.lastTxTime = 'Just now';
-  }
   saveStoredItem(STORAGE_KEYS.SALES, state.sales);
   saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
 
@@ -6752,9 +6696,6 @@ async function completeWebPosSale() {
           today_sales_count: activeTerm.ordersCount,
           last_heartbeat: now.toISOString()
         }).eq('terminal_id', activeTerm.id);
-      }
-      if (isParallelMode && typeof sendWebTerminalHeartbeat === 'function') {
-        await sendWebTerminalHeartbeat(activeTerm?.cashInDrawer);
       }
       pushRemoteForceSyncCommand().catch(() => {});
     } catch (err) {
