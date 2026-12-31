@@ -1680,6 +1680,9 @@ function setupNavigation() {
 const WEB_MANAGER_ONLY_TABS = new Set(['promotions', 'buying', 'analytics', 'export', 'settings']);
 
 async function switchTab(tabId) {
+  if (!isWebPosOnlyMode() && tabId === 'pos') {
+    tabId = 'dashboard';
+  }
   if (isWebPosOnlyMode() && WEB_MANAGER_ONLY_TABS.has(tabId)) {
     if (!(await verifyWebOwnerPin('unlock Store Admin Hub'))) return;
     localStorage.setItem(STORAGE_KEYS.POS_ONLY, 'false');
@@ -1707,7 +1710,7 @@ async function switchTab(tabId) {
   document.querySelectorAll('.nav-item').forEach(item => {
     const itemTab = item.getAttribute('data-tab');
     const isCurrent = itemTab === tabId;
-    const hideCls = (posLocked && WEB_MANAGER_ONLY_TABS.has(itemTab)) ? ' hidden' : '';
+    const hideCls = ((posLocked && WEB_MANAGER_ONLY_TABS.has(itemTab)) || (!posLocked && itemTab === 'pos')) ? ' hidden' : '';
     if (isCurrent) {
       item.className = `nav-item is-active flex items-center gap-3 px-3.5 py-2.5 text-xs font-bold transition-colors${hideCls}`;
     } else {
@@ -2256,6 +2259,7 @@ function updateChartsFromState() {
 
 // Render All Views
 function renderAllViews() {
+  if (typeof refreshCategorySelects === 'function') refreshCategorySelects();
   renderKPICards();
   renderLiveFeed();
   renderTerminalCards();
@@ -2446,13 +2450,8 @@ function renderTerminalCards() {
 
   const badge = document.getElementById('badgeActiveTerminals');
   if (badge) {
-    if (onlineCount > 0) {
-      badge.className = "sidebar-text ml-auto px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
-      badge.textContent = `${onlineCount} Online`;
-    } else {
-      badge.className = "sidebar-text ml-auto px-2 py-0.5 text-[10px] font-semibold rounded bg-rose-500/15 text-rose-400 border border-rose-500/30";
-      badge.textContent = "Offline";
-    }
+    badge.className = "sidebar-text ml-auto px-2 py-0.5 text-[10px] font-semibold rounded-md bg-slate-800 text-slate-300 border border-slate-700";
+    badge.textContent = onlineCount > 0 ? `${onlineCount} Online` : "Offline";
   }
 
   const topBadge = document.getElementById('terminalsOnlineTopBadge');
@@ -2533,6 +2532,17 @@ function renderTerminalCards() {
   }
 
   if (detailedGrid) {
+    const activeTermCfg = typeof getWebActiveTerminalConfig === 'function' ? getWebActiveTerminalConfig() : { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS' };
+    const posOnlyLocked = typeof isWebPosOnlyMode === 'function' && isWebPosOnlyMode();
+    const activeBadgeEl = document.getElementById('webActiveTerminalBadge');
+    if (activeBadgeEl) {
+      activeBadgeEl.textContent = activeTermCfg.mode === 'PARALLEL'
+        ? `Merged → ${activeTermCfg.parentTerminalId} (Shared Drawer)`
+        : `Separate: ${activeTermCfg.terminalId}`;
+    }
+    const btnSplit = document.getElementById('btnWebSplitSeparate');
+    if (btnSplit) btnSplit.classList.toggle('hidden', !(posOnlyLocked && activeTermCfg.mode === 'PARALLEL'));
+
     if (filteredTerminals.length === 0) {
       detailedGrid.innerHTML = `
         <div class="col-span-full py-10 text-center text-slate-400 card-modern p-6">
@@ -2542,21 +2552,31 @@ function renderTerminalCards() {
     } else {
       detailedGrid.innerHTML = filteredTerminals.map(t => {
         const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
-        const dotColor = isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500';
+        const isParallel = String(t.id || '').includes('::');
+        const parentId = isParallel ? String(t.id).split('::')[0] : t.id;
+        const isSelf = t.id === activeTermCfg.terminalId;
+        const canMerge = posOnlyLocked && isOnline && !isParallel && !isSelf;
+        const canDelete = !posOnlyLocked && !isSelf && (!isOnline || isParallel);
+        const modeBadge = isParallel
+          ? `<span class="badge-pill-warning font-bold">MERGED → ${parentId}</span>`
+          : `<span class="badge-pill-neutral font-bold">SEPARATE DRAWER</span>`;
         const statusBadge = isOnline
           ? `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>ONLINE</span>`
           : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>OFFLINE</span>`;
 
         return `
-      <div class="p-5 rounded-xl bg-slate-900 border ${isOnline ? 'border-slate-800' : 'border-rose-900/40'} shadow-sm relative overflow-hidden">
-        <div class="flex items-center justify-between mb-3">
-          <div class="flex items-center gap-2.5">
-            <div class="w-8 h-8 rounded-lg ${isOnline ? 'bg-slate-800 text-blue-400' : 'bg-slate-800/80 text-slate-500'} flex items-center justify-center font-bold">
+      <div class="card-modern p-5 flex flex-col gap-3 border ${isOnline ? 'border-slate-800' : 'border-rose-900/40'} shadow-sm relative overflow-hidden">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-lg ${isOnline ? 'bg-slate-800 text-blue-400' : 'bg-slate-800/80 text-slate-500'} flex items-center justify-center font-bold flex-shrink-0">
               <i data-lucide="monitor" class="w-4 h-4"></i>
             </div>
-            <div>
-              <h4 class="text-sm font-semibold text-white">${t.name}</h4>
-              <p class="text-[11px] text-slate-400">${t.location}</p>
+            <div class="min-w-0">
+              <h4 class="text-sm font-semibold text-white truncate">${t.name}</h4>
+              <div class="flex items-center gap-1.5 flex-wrap mt-0.5">
+                ${modeBadge}
+                ${isSelf ? `<span class="badge-pill-success font-bold">THIS DEVICE</span>` : ''}
+              </div>
             </div>
           </div>
           ${statusBadge}
@@ -2572,7 +2592,7 @@ function renderTerminalCards() {
             <span class="font-medium text-white font-mono">${t.ordersCount}</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-slate-400">Cash in Drawer:</span>
+            <span class="text-slate-400">${isParallel ? 'Shared Cash Drawer:' : 'Cash in Drawer:'}</span>
             <span class="font-medium text-emerald-400 font-mono">${formatCurrency(t.cashInDrawer)}</span>
           </div>
           <div class="flex justify-between">
@@ -2581,9 +2601,29 @@ function renderTerminalCards() {
           </div>
         </div>
 
-        <div class="mt-3 flex items-center justify-between text-xs">
-          <span class="text-slate-400 font-medium">Shift Total:</span>
-          <span class="text-sm font-bold text-white font-mono">${formatCurrency(t.grossTotal)}</span>
+        <div class="mt-auto flex items-center justify-between gap-2 text-xs pt-1 flex-wrap">
+          <div>
+            <span class="text-slate-400 font-medium block text-[10px]">Shift Total</span>
+            <span class="text-sm font-bold text-white font-mono">${formatCurrency(t.grossTotal)}</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            ${canMerge ? `
+              <button type="button" onclick="joinWebParallelTerminal('${t.id}')" class="btn-primary text-xs py-1.5 px-2.5">
+                <i data-lucide="git-merge" class="w-3 h-3"></i>
+                <span>Merge (Same Drawer)</span>
+              </button>
+            ` : ''}
+            ${canDelete ? `
+              <button type="button" onclick="deleteWebTerminal('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5 text-rose-400 hover:text-rose-300" title="Remove Terminal">
+                <i data-lucide="trash-2" class="w-3 h-3"></i>
+                <span>Remove</span>
+              </button>
+            ` : ''}
+            <button type="button" onclick="openWebTerminalDetails('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5">
+              <i data-lucide="eye" class="w-3 h-3"></i>
+              <span>Details</span>
+            </button>
+          </div>
         </div>
       </div>
     `;
@@ -2597,17 +2637,20 @@ function renderTerminalCards() {
     } else {
       tableBody.innerHTML = filteredTerminals.map(t => {
         const isOnline = (t.status || '').toUpperCase() === 'ONLINE';
+        const isParallel = String(t.id || '').includes('::');
+        const parentId = isParallel ? String(t.id).split('::')[0] : t.id;
         const dotColor = isOnline ? 'bg-emerald-500' : 'bg-rose-500';
         const statusBadge = isOnline
           ? `<span class="badge-success">ONLINE</span>`
           : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">OFFLINE</span>`;
 
         return `
-      <tr>
+      <tr onclick="openWebTerminalDetails('${t.id}')" class="cursor-pointer">
         <td class="font-semibold text-white">
           <div class="flex items-center gap-2">
             <span class="w-1.5 h-1.5 rounded-full ${dotColor}"></span>
             <span>${t.name}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">${isParallel ? `PARALLEL → ${parentId}` : 'SEPARATE'}</span>
           </div>
         </td>
         <td class="text-slate-200">${t.cashier}</td>
@@ -2810,6 +2853,8 @@ function renderInventoryCards(prefilteredList) {
     return;
   }
 
+  const posOnlyLocked = isWebPosOnlyMode();
+
   container.innerHTML = items.map(p => {
     const activePromo = typeof getBestActivePromotionForItem === 'function' ? getBestActivePromotionForItem(p) : null;
     const effectivePrice = activePromo ? activePromo.promoPrice : p.sellPrice;
@@ -2819,7 +2864,7 @@ function renderInventoryCards(prefilteredList) {
     const isOutOfStock = Number(p.stock || 0) <= 0;
 
     return `
-      <div class="card-modern p-5 flex flex-col justify-between space-y-4 transition">
+      <div class="card-modern p-5 flex flex-col gap-4 transition">
         <!-- Top: Category Tag & SKU Barcode -->
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -2830,14 +2875,15 @@ function renderInventoryCards(prefilteredList) {
               <button onclick="copyToClipboard('${p.sku}')" class="hover:text-[var(--accent)]" title="Copy Barcode"><i data-lucide="copy" class="w-3 h-3"></i></button>
             </span>
           </div>
+          ${posOnlyLocked ? '' : `
           <button onclick="openProductEditModal('${p.sku}')" class="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition" title="Edit Product">
             <i data-lucide="more-horizontal" class="w-4 h-4"></i>
-          </button>
+          </button>`}
         </div>
 
         <!-- Middle: Product Name & Pricing -->
         <div class="space-y-2">
-          <h4 class="text-sm font-bold text-white leading-snug line-clamp-2" title="${p.name}">${p.name}</h4>
+          <h4 class="text-sm font-bold text-white leading-snug line-clamp-2 min-h-[2.45rem]" title="${p.name}">${p.name}</h4>
           
           <div class="flex items-baseline justify-between pt-2 border-t border-slate-800/80">
             <div>
@@ -2845,20 +2891,22 @@ function renderInventoryCards(prefilteredList) {
               <span class="text-lg font-black ${activePromo ? 'text-amber-300' : 'text-white'} font-mono">${formatCurrency(effectivePrice)}</span>
               ${activePromo ? `<span class="text-[11px] text-slate-500 line-through font-mono ml-1">${formatCurrency(p.sellPrice)}</span>` : ''}
             </div>
+            ${posOnlyLocked ? '' : `
             <div class="text-right">
               <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Cost Price</span>
               <span class="text-xs font-semibold text-slate-400 font-mono">${formatCurrency(p.costPrice)}</span>
-            </div>
+            </div>`}
           </div>
 
+          ${posOnlyLocked ? '' : `
           <div class="flex items-center justify-between text-xs pt-1">
             <span class="text-[11px] text-slate-400 font-medium">${activePromo ? activePromo.promo.name : 'Profit Margin:'}</span>
             <span class="badge-pill-success font-bold">+${formatCurrency(unitProfit)} (${marginPct}%)</span>
-          </div>
+          </div>`}
         </div>
 
         <!-- Bottom: Stock Status & Action -->
-        <div class="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+        <div class="mt-auto pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
           <div>
             ${isOutOfStock ? `
               <span class="badge-pill-danger flex items-center gap-1 font-bold">
@@ -2875,6 +2923,7 @@ function renderInventoryCards(prefilteredList) {
             `}
           </div>
 
+          ${posOnlyLocked ? '' : `
           <div class="flex items-center gap-1.5">
             <button onclick="openProductEditModal('${p.sku}')" class="btn-secondary text-xs py-1.5 px-2.5" title="Edit Product">
               <i data-lucide="edit-3" class="w-3 h-3"></i>
@@ -2884,7 +2933,7 @@ function renderInventoryCards(prefilteredList) {
               <i data-lucide="package-plus" class="w-3 h-3"></i>
               <span>Restock</span>
             </button>
-          </div>
+          </div>`}
         </div>
       </div>
     `;
@@ -2992,6 +3041,10 @@ function copyToClipboard(text) {
 }
 
 function openProductEditModal(sku) {
+  if (isWebPosOnlyMode()) {
+    appAlert('Admin privilege required. Unlock Store Owner / Manager Mode to add or edit products.', 'Cashier Mode Restricted');
+    return;
+  }
   const modal = document.getElementById('productEditModal');
   const title = document.getElementById('productModalTitle');
   const btnDelete = document.getElementById('btnDeleteProduct');
@@ -3007,7 +3060,8 @@ function openProductEditModal(sku) {
     document.getElementById('editOriginalSku').value = p.sku;
     document.getElementById('editSku').value = p.sku;
     document.getElementById('editName').value = p.name;
-    document.getElementById('editCategory').value = p.category;
+    refreshCategorySelects(p.category || 'General');
+    document.getElementById('editCategory').value = p.category || 'General';
     document.getElementById('editUnit').value = p.unit || 'Pcs';
     document.getElementById('editCostPrice').value = p.costPrice;
     document.getElementById('editSellPrice').value = p.sellPrice;
@@ -3021,6 +3075,7 @@ function openProductEditModal(sku) {
     document.getElementById('editOriginalSku').value = '';
     document.getElementById('editSku').value = '';
     document.getElementById('editName').value = '';
+    refreshCategorySelects('General');
     document.getElementById('editCategory').value = 'General';
     document.getElementById('editUnit').value = 'Pcs';
     document.getElementById('editCostPrice').value = '';
@@ -3440,6 +3495,10 @@ function closePurchaseVoucherModal() {
 }
 
 function openPurchaseModal(preselectSku) {
+  if (isWebPosOnlyMode()) {
+    appAlert('Admin privilege required. Unlock Store Owner / Manager Mode to record inward stock or purchases.', 'Cashier Mode Restricted');
+    return;
+  }
   const modal = document.getElementById('purchaseLogModal');
   const select = document.getElementById('purchProductSelect');
   const searchEl = document.getElementById('purchBarcodeSearch');
@@ -4179,7 +4238,24 @@ function openReceiptModal(invNum) {
 function closeReceiptModal() {
   window._activeReceiptInvNum = null;
   closeAnimatedModal('receiptModal');
+  const posSearch = document.getElementById('webPosSearch');
+  if (posSearch && !document.getElementById('view-pos')?.classList.contains('hidden')) {
+    setTimeout(() => { try { posSearch.focus(); } catch {} }, 60);
+  }
 }
+
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.key === ' ' || e.key === 'Escape') {
+    const modal = document.getElementById('receiptModal');
+    if (modal && !modal.classList.contains('hidden')) {
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        e.preventDefault();
+        closeReceiptModal();
+      }
+    }
+  }
+});
 
 // ============================================================
 // 5. ADVANCED FINANCIAL REPORTS & ITEM-LEVEL INSIGHTS
@@ -5082,6 +5158,25 @@ function showLivePill(text) {
 // LIVE NOTIFICATION SYSTEM (Web Toasts & Bell Dropdown)
 // ============================================================
 const webNotifDedupeCache = new Map();
+const WEB_SESSION_NOTIFS_KEY = 'cloudpos_session_notifications';
+
+function saveSessionNotifications() {
+  try {
+    sessionStorage.setItem(WEB_SESSION_NOTIFS_KEY, JSON.stringify((state.notifications || []).slice(0, 35)));
+  } catch {}
+}
+
+function loadSessionNotifications() {
+  try {
+    const raw = sessionStorage.getItem(WEB_SESSION_NOTIFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        state.notifications = parsed;
+      }
+    }
+  } catch {}
+}
 
 function showWebNotification(title, message, type = 'sale', refId = null) {
   // 20-second deduplication check to prevent duplicate toast/feed entries
@@ -5105,6 +5200,7 @@ function showWebNotification(title, message, type = 'sale', refId = null) {
   if (!state.notifications) state.notifications = [];
   state.notifications.unshift(notif);
   if (state.notifications.length > 35) state.notifications.pop();
+  saveSessionNotifications();
 
   // Play audio chime if sound enabled
   if (state.soundEnabled !== false) {
@@ -5152,6 +5248,7 @@ function handleNotificationClick(id, type, refId, titleEncoded = '', msgEncoded 
   // Mark clicked notification as read
   const notif = (state.notifications || []).find(n => n.id === id);
   if (notif) notif.read = true;
+  saveSessionNotifications();
   updateNotificationBadges();
 
   const combined = (title + ' ' + message + ' ' + (refId || '')).toLowerCase();
@@ -5299,14 +5396,14 @@ function renderNotificationList() {
     else if (n.type === 'settings') { icon = 'sliders'; iconColor = 'text-amber-400'; }
 
     return `
-      <div onclick="handleNotificationClick('${n.id}', '${n.type}', '${n.refId || ''}', '${encodeURIComponent(n.title)}', '${encodeURIComponent(n.message)}')" class="p-3 hover:bg-slate-800/60 transition cursor-pointer flex items-start gap-2.5 ${n.read ? 'opacity-70' : 'bg-slate-850/40'}">
+      <div onclick="handleNotificationClick('${n.id}', '${n.type}', '${n.refId || ''}', '${encodeURIComponent(n.title)}', '${encodeURIComponent(n.message)}')" class="p-3 rounded-xl border border-slate-800/80 hover:bg-slate-800/60 transition cursor-pointer flex items-start gap-2.5 ${n.read ? 'opacity-75' : 'bg-slate-850/40'}">
         <div class="mt-0.5 p-1.5 rounded-lg bg-slate-800 border border-slate-700/60 ${iconColor} flex-shrink-0">
           <i data-lucide="${icon}" class="w-3.5 h-3.5"></i>
         </div>
         <div class="flex-1 min-w-0">
-          <div class="flex items-center justify-between gap-1">
+          <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-semibold text-white truncate">${n.title}</span>
-            <span class="text-[10px] text-slate-400 font-mono">${n.time}</span>
+            <span class="text-[10px] text-slate-400 font-mono flex-shrink-0">${n.time}</span>
           </div>
           <p class="text-[11px] text-slate-300 mt-0.5 leading-snug break-words">${n.message}</p>
         </div>
@@ -5333,9 +5430,10 @@ function toggleNotificationDropdown() {
   const isHidden = dropdown.classList.contains('hidden') || dropdown.classList.contains('closing');
   if (isHidden) {
     dropdown.classList.remove('closing', 'hidden');
-    // Mark all as read when opening dropdown
+    // Mark all as read when opening dropdown (keep messages until session closes or Clear all clicked)
     if (state.notifications) {
       state.notifications.forEach(n => n.read = true);
+      saveSessionNotifications();
     }
     updateNotificationBadges();
     renderNotificationList();
@@ -5351,6 +5449,7 @@ function toggleNotificationDropdown() {
 
 function clearNotifications() {
   state.notifications = [];
+  saveSessionNotifications();
   updateNotificationBadges();
   renderNotificationList();
 }
@@ -5988,6 +6087,147 @@ function setupEventListeners() {
 // 8. WEB POS CHECKOUT & CASHIER POS-ONLY LOCK MODE
 // ============================================================
 let webPosCart = [];
+const WEB_TERMINAL_CFG_KEY = 'cloudpos_web_terminal_cfg';
+
+function getWebActiveTerminalConfig() {
+  try {
+    const raw = localStorage.getItem(WEB_TERMINAL_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.terminalId) return parsed;
+    }
+  } catch {}
+  return { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS', deviceSessionId: 'W01' };
+}
+
+function saveWebActiveTerminalConfig(cfg) {
+  try { localStorage.setItem(WEB_TERMINAL_CFG_KEY, JSON.stringify(cfg)); } catch {}
+}
+
+async function sendWebTerminalHeartbeat(overrideDrawerCash) {
+  if (!supabaseClient) return;
+  try {
+    const cfg = getWebActiveTerminalConfig();
+    const isParallel = cfg.mode === 'PARALLEL';
+    const parentTerm = (state.terminals || []).find(t => t.id === cfg.parentTerminalId);
+    const selfTerm = (state.terminals || []).find(t => t.id === cfg.terminalId);
+    const cashier = state.owner?.name || 'Web POS Cashier';
+    const drawerCash = overrideDrawerCash != null
+      ? Number(overrideDrawerCash)
+      : (isParallel ? (Number(parentTerm?.cashInDrawer) || 0) : (Number(selfTerm?.cashInDrawer) || 0));
+
+    await supabaseClient.from('terminals').upsert({
+      terminal_id: cfg.terminalId,
+      terminal_name: isParallel ? `Parallel (${cfg.deviceSessionId}) → ${cfg.parentTerminalId}` : `Counter Register (${cfg.terminalId})`,
+      cashier_name: isParallel ? `${cashier} • Parallel on ${cfg.parentTerminalId}` : cashier,
+      status: 'ONLINE',
+      today_sales_count: Number(selfTerm?.ordersCount) || 0,
+      today_revenue: Number(selfTerm?.grossTotal) || 0,
+      drawer_cash: drawerCash,
+      last_heartbeat: new Date().toISOString()
+    }, { onConflict: 'terminal_id' });
+  } catch {}
+}
+
+function getWebDeviceSessionId() {
+  try {
+    let id = localStorage.getItem('cloudpos_web_device_id');
+    if (!id) {
+      id = 'WEB-' + Math.random().toString(16).slice(2, 5).toUpperCase();
+      localStorage.setItem('cloudpos_web_device_id', id);
+    }
+    return id;
+  } catch {
+    return 'WEB-01';
+  }
+}
+
+async function joinWebParallelTerminal(parentTerminalId) {
+  const cleanParent = String(parentTerminalId || '').split('::')[0].trim();
+  if (!cleanParent) return;
+  const sessId = getWebDeviceSessionId();
+  const deviceId = `${cleanParent}::${sessId}`;
+  const parent = (state.terminals || []).find(t => t.id === cleanParent);
+  const cfg = { mode: 'PARALLEL', terminalId: deviceId, parentTerminalId: cleanParent, deviceSessionId: sessId };
+  saveWebActiveTerminalConfig(cfg);
+
+  if (!state.terminals) state.terminals = [];
+  if (!state.terminals.find(t => t.id === deviceId)) {
+    state.terminals.push({
+      id: deviceId,
+      name: `Merged (${sessId}) → ${cleanParent}`,
+      location: 'Web Parallel Counter',
+      cashier: `${state.owner?.name || 'Web POS Cashier'} • Merged on ${cleanParent}`,
+      status: 'ONLINE',
+      ordersCount: 0,
+      cashInDrawer: Number(parent?.cashInDrawer) || 0,
+      cardTotal: 0,
+      grossTotal: 0,
+      lastTxTime: 'Just now'
+    });
+  }
+  await sendWebTerminalHeartbeat(parent?.cashInDrawer || 0);
+  renderTerminals();
+  showLivePill(`Merged with ${cleanParent} (Shared Cash Drawer)`);
+  await switchTab('pos');
+}
+
+async function splitWebToSeparateTerminal() {
+  const prevCfg = getWebActiveTerminalConfig();
+  if (prevCfg.mode === 'PARALLEL' && prevCfg.terminalId.includes('::')) {
+    if (supabaseClient) {
+      try {
+        await supabaseClient.from('terminals').delete().eq('terminal_id', prevCfg.terminalId);
+      } catch {}
+    }
+    state.terminals = (state.terminals || []).filter(t => t.id !== prevCfg.terminalId);
+  }
+
+  const cfg = { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS', deviceSessionId: getWebDeviceSessionId() };
+  saveWebActiveTerminalConfig(cfg);
+  await sendWebTerminalHeartbeat();
+  renderTerminals();
+  showLivePill('Switched back to Separate Web POS (Own Cash Drawer)');
+  await switchTab('pos');
+}
+
+async function deleteWebTerminal(terminalId) {
+  const ok = await appConfirm(`Remove terminal "${terminalId}" from the store terminal list?`, 'Remove Terminal');
+  if (!ok) return;
+  if (supabaseClient) {
+    try {
+      await supabaseClient.from('terminals').delete().eq('terminal_id', terminalId);
+    } catch {}
+  }
+  state.terminals = (state.terminals || []).filter(t => t.id !== terminalId);
+  renderTerminals();
+  showLivePill(`Removed terminal: ${terminalId}`);
+}
+
+function openWebTerminalDetails(terminalId) {
+  const t = (state.terminals || []).find(x => x.id === terminalId);
+  if (!t) return;
+  const isParallel = String(t.id || '').includes('::');
+  const parentId = isParallel ? String(t.id).split('::')[0] : t.id;
+  const recentBills = (state.sales || [])
+    .filter(s => (s.terminal || '') === t.id || (s.terminal || '') === parentId)
+    .slice(0, 5)
+    .map(s => `• ${s.invoiceNum}: ${formatCurrency(s.total)} (${s.paymentMethod || 'Cash'})`)
+    .join('\n');
+
+  const msg =
+    `Terminal ID: ${t.id}\n` +
+    `Mode: ${isParallel ? `PARALLEL → ${parentId} (Shared Cash Drawer)` : 'SEPARATE TERMINAL (Own Cash Drawer)'}\n` +
+    `Status: ${t.status || 'OFFLINE'}\n` +
+    `Active Cashier: ${t.cashier || 'POS Cashier'}\n` +
+    `Bills Processed: ${t.ordersCount || 0}\n` +
+    `Cash in Drawer: ${formatCurrency(t.cashInDrawer || 0)}\n` +
+    `Card / Digital: ${formatCurrency(t.cardTotal || 0)}\n` +
+    `Shift Total: ${formatCurrency(t.grossTotal || 0)}\n` +
+    `Last Heartbeat: ${t.lastTxTime || 'Unknown'}\n\n` +
+    `Recent Bills:\n${recentBills || 'No bills recorded yet.'}`;
+  appAlert(msg, `Terminal Details — ${t.name}`);
+}
 
 function isWebPosOnlyMode() {
   try {
@@ -6002,16 +6242,23 @@ function applyWebPosOnlyModeUI() {
   const banner = document.getElementById('webPosOnlyBanner');
   if (banner) banner.classList.add('hidden');
 
-  // Hide only manager-only tabs when locked (keeps Dashboard, POS Checkout, Inventory, Sales Register, POS Terminals — just like Windows App)
+  // Hide manager-only tabs when locked; hide POS menu when unlocked (Admin side)
   document.querySelectorAll('.nav-item').forEach(el => {
     const tab = el.getAttribute('data-tab');
-    el.classList.toggle('hidden', locked && WEB_MANAGER_ONLY_TABS.has(tab));
+    const shouldHide = (locked && WEB_MANAGER_ONLY_TABS.has(tab)) || (!locked && tab === 'pos');
+    el.classList.toggle('hidden', shouldHide);
   });
 
-  // Hide/show mobile manager-only nav buttons
+  // Hide/show mobile nav buttons
   document.querySelectorAll('#mobileBottomNav .mobile-nav-btn').forEach(btn => {
     const tab = btn.getAttribute('data-tab');
-    btn.classList.toggle('hidden', locked && WEB_MANAGER_ONLY_TABS.has(tab));
+    const shouldHide = (locked && WEB_MANAGER_ONLY_TABS.has(tab)) || (!locked && tab === 'pos');
+    btn.classList.toggle('hidden', shouldHide);
+  });
+
+  // Hide admin-only UI controls/KPIs when in Cashier locked mode
+  document.querySelectorAll('.admin-only-el').forEach(el => {
+    el.classList.toggle('hidden', locked);
   });
 
   // Update sidebar footer role card to match Windows App pnlUser (POS Counter Cashier vs Store Owner)
@@ -6048,7 +6295,7 @@ function applyWebPosOnlyModeUI() {
   }
 
   const btnOpenPos = document.getElementById('btnHeaderOpenPos');
-  if (btnOpenPos) btnOpenPos.classList.remove('hidden');
+  if (btnOpenPos) btnOpenPos.classList.toggle('hidden', !locked);
 
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
@@ -6058,15 +6305,21 @@ async function toggleWebPosOnlyMode() {
     if (!(await verifyWebOwnerPin('switch to Store Owner / Manager Mode'))) return;
     localStorage.setItem(STORAGE_KEYS.POS_ONLY, 'false');
     applyWebPosOnlyModeUI();
+    if (state.activeTab === 'pos') {
+      await switchTab('dashboard');
+    } else if (typeof renderInventoryCards === 'function') {
+      renderInventoryCards();
+    }
     showLivePill('Unlocked Store Owner / Manager Mode');
   } else {
     localStorage.setItem(STORAGE_KEYS.POS_ONLY, 'true');
     applyWebPosOnlyModeUI();
     if (WEB_MANAGER_ONLY_TABS.has(state.activeTab)) {
-      switchTab('pos');
+      await switchTab('pos');
     } else {
-      switchTab(state.activeTab || 'pos');
+      await switchTab(state.activeTab || 'pos');
     }
+    if (typeof renderInventoryCards === 'function') renderInventoryCards();
     showLivePill('Cashier Locked Mode Active');
   }
 }
@@ -6241,7 +6494,12 @@ function addProductToWebPosCartBySku(skuOrQuery) {
   const prod = (state.products || []).find(p => String(p.sku || '').toLowerCase() === q)
     || findRankedWebProducts(q, 1)[0];
   if (!prod) {
-    alert(`Product "${skuOrQuery}" not found in catalog.`);
+    appAlert(`Product "${skuOrQuery}" not found in catalog.`, 'Not Found');
+    return;
+  }
+  const availableStock = Math.max(0, Number(prod.stock) || 0);
+  if (availableStock <= 0) {
+    appAlert(`"${prod.name}" is out of stock (0 available). Please restock before selling.`, 'Out of Stock');
     return;
   }
   const promo = typeof getBestActivePromotionForItem === 'function' ? getBestActivePromotionForItem(prod) : null;
@@ -6250,6 +6508,10 @@ function addProductToWebPosCartBySku(skuOrQuery) {
 
   const existing = webPosCart.find(c => c.sku === prod.sku);
   if (existing) {
+    if (existing.qty + 1 > availableStock) {
+      appAlert(`Only ${availableStock} ${prod.unit || 'Pcs'} of "${prod.name}" available in stock.`, 'Insufficient Stock');
+      return;
+    }
     existing.qty += 1;
   } else {
     webPosCart.push({
@@ -6279,6 +6541,14 @@ function addFirstMatchingPosItem() {
 
 function updateWebPosQty(index, delta) {
   if (!webPosCart[index]) return;
+  if (delta > 0) {
+    const prod = (state.products || []).find(p => p.sku === webPosCart[index].sku);
+    const availableStock = Math.max(0, Number(prod?.stock) || 0);
+    if (webPosCart[index].qty + delta > availableStock) {
+      appAlert(`Only ${availableStock} ${webPosCart[index].unit || 'Pcs'} of "${webPosCart[index].name}" available in stock.`, 'Insufficient Stock');
+      return;
+    }
+  }
   webPosCart[index].qty += delta;
   if (webPosCart[index].qty <= 0) webPosCart.splice(index, 1);
   renderWebPosView();
@@ -6313,7 +6583,7 @@ function recalculateWebPosSummary() {
 
   const payMethod = document.getElementById('webPosPayMethod')?.value || 'Cash';
   const tenderedRaw = parseFloat(document.getElementById('webPosCashTendered')?.value);
-  const tendered = payMethod === 'Cash' ? (isNaN(tenderedRaw) ? grandTotal : tenderedRaw) : grandTotal;
+  const tendered = payMethod === 'Cash' ? (isNaN(tenderedRaw) ? 0 : Math.max(0, tenderedRaw)) : grandTotal;
   const change = Math.max(0, tendered - grandTotal);
 
   const subEl = document.getElementById('webPosSubtotal');
@@ -6335,10 +6605,45 @@ function recalculateWebPosSummary() {
 
 async function completeWebPosSale() {
   if (webPosCart.length === 0) {
-    alert('Add at least one item to the basket before completing checkout.');
+    appAlert('Add at least one item to the basket before completing checkout.', 'Empty Basket');
     return;
   }
+
+  for (const it of webPosCart) {
+    const prod = (state.products || []).find(p => p.sku === it.sku);
+    const availableStock = Math.max(0, Number(prod?.stock) || 0);
+    if (!prod || availableStock <= 0) {
+      appAlert(`"${it.name}" is out of stock (0 available) and cannot be sold.`, 'Out of Stock');
+      return;
+    }
+    if (it.qty > availableStock) {
+      appAlert(`Only ${availableStock} ${it.unit || 'Pcs'} of "${it.name}" available in stock (requested ${it.qty}).`, 'Insufficient Stock');
+      return;
+    }
+  }
+
   const calc = recalculateWebPosSummary();
+  if (calc.payMethod === 'Cash' && calc.grandTotal > 0) {
+    const tenderEl = document.getElementById('webPosCashTendered');
+    const rawStr = String(tenderEl?.value || '').trim();
+    if (!rawStr || calc.tendered <= 0) {
+      appAlert('Please enter the Cash Tendered amount received from the customer.', 'Payment Required');
+      if (tenderEl) tenderEl.focus();
+      return;
+    }
+    if (calc.tendered + 0.009 < calc.grandTotal) {
+      appAlert(`Cash Tendered (${formatCurrency(calc.tendered)}) is less than the Grand Total (${formatCurrency(calc.grandTotal)}).`, 'Insufficient Payment');
+      if (tenderEl) { tenderEl.focus(); tenderEl.select(); }
+      return;
+    }
+  }
+
+  const termCfg = typeof getWebActiveTerminalConfig === 'function' ? getWebActiveTerminalConfig() : { mode: 'SEPARATE', terminalId: 'WEB-POS', parentTerminalId: 'WEB-POS' };
+  const isParallelMode = termCfg.mode === 'PARALLEL';
+  const effectiveTermId = isParallelMode ? termCfg.parentTerminalId : termCfg.terminalId;
+  const activeTerm = (state.terminals || []).find(t => t.id === effectiveTermId) || (state.terminals || []).find(t => t.id === 'WEB-POS') || (state.terminals || [])[0] || null;
+  const selfParallelTerm = isParallelMode ? (state.terminals || []).find(t => t.id === termCfg.terminalId) : null;
+
   const customer = document.getElementById('webPosCustomer')?.value.trim() || 'Walk-in Customer';
   const now = new Date();
   const invNum = `INV-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
@@ -6364,7 +6669,7 @@ async function completeWebPosSale() {
     time: now.toTimeString().slice(0, 5),
     customer,
     cashier: state.owner?.name || 'Web POS Cashier',
-    terminal: 'WEB-POS',
+    terminal: effectiveTermId,
     paymentMethod: calc.payMethod,
     subtotal: calc.subtotal,
     discount: calc.billDisc,
@@ -6378,6 +6683,36 @@ async function completeWebPosSale() {
   };
 
   state.sales.unshift(saleObj);
+  if (activeTerm) {
+    activeTerm.ordersCount = (Number(activeTerm.ordersCount) || 0) + 1;
+    activeTerm.grossTotal = (Number(activeTerm.grossTotal) || 0) + calc.grandTotal;
+    if (calc.payMethod === 'Cash') {
+      activeTerm.cashInDrawer = Math.max(0, (Number(activeTerm.cashInDrawer) || 0) + calc.tendered - calc.change);
+      if (calc.change > 0) {
+        try {
+          const moves = JSON.parse(localStorage.getItem('cloudpos_drawer_movements') || '[]');
+          moves.unshift({
+            time: now.toISOString(),
+            type: 'CHANGE',
+            amount: calc.change,
+            reason: `Change pulled from drawer (${effectiveTermId}) for ${invNum} (Received ${formatCurrency(calc.tendered)})`,
+            cashier: state.owner?.name || 'Web POS Cashier'
+          });
+          localStorage.setItem('cloudpos_drawer_movements', JSON.stringify(moves.slice(0, 100)));
+        } catch {}
+      }
+    } else {
+      activeTerm.cardTotal = (Number(activeTerm.cardTotal) || 0) + calc.grandTotal;
+    }
+    activeTerm.lastTxTime = 'Just now';
+  }
+  if (selfParallelTerm && activeTerm) {
+    selfParallelTerm.ordersCount = (Number(selfParallelTerm.ordersCount) || 0) + 1;
+    selfParallelTerm.grossTotal = (Number(selfParallelTerm.grossTotal) || 0) + calc.grandTotal;
+    selfParallelTerm.cashInDrawer = activeTerm.cashInDrawer;
+    if (calc.payMethod !== 'Cash') selfParallelTerm.cardTotal = (Number(selfParallelTerm.cardTotal) || 0) + calc.grandTotal;
+    selfParallelTerm.lastTxTime = 'Just now';
+  }
   saveStoredItem(STORAGE_KEYS.SALES, state.sales);
   saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
 
@@ -6404,11 +6739,22 @@ async function completeWebPosSale() {
           UnitPrice: i.price,
           Discount: i.discount
         }))),
-        synced_by: 'WEB-POS'
+        synced_by: effectiveTermId
       }, { onConflict: 'transaction_number' });
 
       for (const it of lineItems) {
         await supabaseClient.rpc('adjust_item_stock', { p_sku: it.sku, p_delta: -it.qty });
+      }
+      if (activeTerm) {
+        await supabaseClient.from('terminals').update({
+          drawer_cash: activeTerm.cashInDrawer,
+          today_revenue: activeTerm.grossTotal,
+          today_sales_count: activeTerm.ordersCount,
+          last_heartbeat: now.toISOString()
+        }).eq('terminal_id', activeTerm.id);
+      }
+      if (isParallelMode && typeof sendWebTerminalHeartbeat === 'function') {
+        await sendWebTerminalHeartbeat(activeTerm?.cashInDrawer);
       }
       pushRemoteForceSyncCommand().catch(() => {});
     } catch (err) {
@@ -6419,7 +6765,11 @@ async function completeWebPosSale() {
   window._lastWebPosInvNum = invNum;
   clearWebPosCart();
   renderAllViews();
-  showLivePill(`Sale completed: ${invNum} (${formatCurrency(calc.grandTotal)})`);
+  showLivePill(
+    calc.payMethod === 'Cash' && calc.change > 0
+      ? `Sale completed: ${invNum} | Change pulled from drawer: ${formatCurrency(calc.change)}`
+      : `Sale completed: ${invNum} (${formatCurrency(calc.grandTotal)})`
+  );
   openReceiptModal(invNum);
   if (state.settings.autoPrintThermal) {
     setTimeout(() => {
@@ -7899,7 +8249,11 @@ function signOutWebSession() {
   try {
     sessionStorage.removeItem('cloudpos_web_signed_in');
     sessionStorage.removeItem('cloudpos_owner_unlocked_until');
+    sessionStorage.removeItem(WEB_SESSION_NOTIFS_KEY);
   } catch {}
+  state.notifications = [];
+  updateNotificationBadges();
+  renderNotificationList();
   webDriveAccessToken = '';
   webDriveTokenExpiry = 0;
   supabaseClient = null;
@@ -7914,7 +8268,164 @@ function signOutWebSession() {
   if (input) { input.value = ''; input.focus(); }
 }
 
+// ============================================================
+// ITEM CATEGORY MANAGER (Choose, Add, Edit/Rename, Delete)
+// ============================================================
+const WEB_CATEGORIES_KEY = 'cloudpos_categories_v1';
+const DEFAULT_WEB_CATEGORIES = ['General', 'Groceries', 'Dairy', 'Beverages', 'Snacks', 'Personal Care', 'Household'];
+
+function getStoreCategories() {
+  let saved = [];
+  try {
+    const raw = localStorage.getItem(WEB_CATEGORIES_KEY);
+    if (raw) saved = JSON.parse(raw);
+  } catch {}
+  const set = new Set(Array.isArray(saved) && saved.length ? saved : DEFAULT_WEB_CATEGORIES);
+  if (!set.has('General')) set.add('General');
+  (state.products || []).forEach(p => {
+    const c = String(p.category || '').trim();
+    if (c) set.add(c);
+  });
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}
+
+function saveStoreCategories(cats) {
+  const clean = Array.from(new Set(cats.map(c => String(c || '').trim()).filter(Boolean)));
+  if (!clean.includes('General')) clean.unshift('General');
+  try { localStorage.setItem(WEB_CATEGORIES_KEY, JSON.stringify(clean)); } catch {}
+  refreshCategorySelects();
+}
+
+function refreshCategorySelects(preferredCategory = null) {
+  const cats = getStoreCategories();
+  const filterSel = document.getElementById('categoryFilter');
+  if (filterSel) {
+    const prev = filterSel.value || 'ALL';
+    filterSel.innerHTML = `<option value="ALL">All Categories</option>` +
+      cats.map(c => `<option value="${c}">${c}</option>`).join('');
+    filterSel.value = cats.includes(prev) ? prev : 'ALL';
+  }
+  const editSel = document.getElementById('editCategory');
+  if (editSel) {
+    const prevEdit = preferredCategory || editSel.value || 'General';
+    if (preferredCategory && !cats.includes(preferredCategory)) cats.push(preferredCategory);
+    editSel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+    editSel.value = cats.includes(prevEdit) ? prevEdit : 'General';
+  }
+}
+
+function openCategoryManagerModal() {
+  if (isWebPosOnlyMode()) {
+    appAlert('Admin privilege required. Unlock Store Owner / Manager Mode to manage categories.', 'Cashier Mode Restricted');
+    return;
+  }
+  renderCategoryManagerList();
+  openAnimatedModal('categoryManagerModal');
+}
+
+function closeCategoryManagerModal() {
+  closeAnimatedModal('categoryManagerModal');
+}
+
+function renderCategoryManagerList() {
+  const list = document.getElementById('categoryManagerList');
+  if (!list) return;
+  const cats = getStoreCategories();
+  list.innerHTML = cats.map(cat => {
+    const count = (state.products || []).filter(p => String(p.category || 'General') === cat).length;
+    const isGeneral = cat === 'General';
+    return `
+      <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-white truncate">${cat}</div>
+          <div class="text-[10px] text-slate-400">${count} item${count === 1 ? '' : 's'}</div>
+        </div>
+        <div class="flex items-center gap-1.5 flex-shrink-0">
+          ${isGeneral ? '<span class="text-[10px] text-slate-500 px-2">Default</span>' : `
+            <button type="button" onclick="renameStoreCategory('${encodeURIComponent(cat)}')" class="btn-secondary text-[11px] py-1 px-2" title="Edit Category Name">Edit</button>
+            <button type="button" onclick="deleteStoreCategory('${encodeURIComponent(cat)}')" class="btn-secondary text-[11px] py-1 px-2 text-rose-400" title="Delete Category">Delete</button>
+          `}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function addStoreCategory() {
+  const input = document.getElementById('newCategoryInput');
+  const name = String(input?.value || '').trim();
+  if (!name) return;
+  const cats = getStoreCategories();
+  if (cats.some(c => c.toLowerCase() === name.toLowerCase())) {
+    showLivePill(`Category "${name}" already exists`);
+    return;
+  }
+  cats.push(name);
+  saveStoreCategories(cats);
+  if (input) input.value = '';
+  renderCategoryManagerList();
+  const editSel = document.getElementById('editCategory');
+  if (editSel) editSel.value = name;
+  showLivePill(`Added category "${name}"`);
+}
+
+async function renameStoreCategory(encodedCat) {
+  const oldName = decodeURIComponent(encodedCat);
+  const next = await appPrompt(`Rename category "${oldName}" to:`, 'Edit Category', oldName);
+  const newName = String(next || '').trim();
+  if (!newName || newName === oldName) return;
+  const cats = getStoreCategories().map(c => c === oldName ? newName : c);
+  (state.products || []).forEach(p => {
+    if (String(p.category || 'General') === oldName) {
+      p.category = newName;
+      if (typeof syncProductToCloud === 'function') syncProductToCloud(p);
+    }
+  });
+  saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
+  saveStoreCategories(cats);
+  renderCategoryManagerList();
+  renderInventoryCards();
+  renderInventoryTable();
+  showLivePill(`Renamed "${oldName}" to "${newName}"`);
+}
+
+async function deleteStoreCategory(encodedCat) {
+  const catName = decodeURIComponent(encodedCat);
+  if (catName === 'General') return;
+  const ok = await appConfirm(`Delete category "${catName}"? Any products in it will move to "General".`, 'Delete Category');
+  if (!ok) return;
+  const cats = getStoreCategories().filter(c => c !== catName);
+  (state.products || []).forEach(p => {
+    if (String(p.category || 'General') === catName) {
+      p.category = 'General';
+      if (typeof syncProductToCloud === 'function') syncProductToCloud(p);
+    }
+  });
+  saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
+  saveStoreCategories(cats);
+  renderCategoryManagerList();
+  renderInventoryCards();
+  renderInventoryTable();
+  showLivePill(`Deleted category "${catName}"`);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  loadSessionNotifications();
+  updateNotificationBadges();
+  renderNotificationList();
+  refreshCategorySelects();
+
+  const unlockAudio = () => {
+    try {
+      audioNotifier.init();
+      if (audioNotifier.ctx && audioNotifier.ctx.state === 'suspended') audioNotifier.ctx.resume();
+    } catch {}
+    document.removeEventListener('pointerdown', unlockAudio);
+    document.removeEventListener('keydown', unlockAudio);
+  };
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
+  document.addEventListener('keydown', unlockAudio, { once: true });
+
   const fromEl = document.getElementById('webArchiveFrom');
   const toEl = document.getElementById('webArchiveTo');
   if (fromEl && !fromEl.value) fromEl.value = new Date(Date.now() - 180 * 86400000).toISOString().slice(0, 10);

@@ -1015,6 +1015,27 @@ html[data-theme] button {
   overflow: hidden;
 }
 
+/* Dynamic Resolution & Scaling Card Grids */
+.dynamic-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  grid-auto-rows: 1fr;
+}
+.dynamic-card-grid-wide {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  grid-auto-rows: 1fr;
+}
+.dynamic-card-grid > .card-modern,
+.dynamic-card-grid-wide > .card-modern {
+  height: 100%;
+}
+.dynamic-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  grid-auto-rows: 1fr;
+}
+
 /* Printed Receipts & Reports stay strictly Black on White regardless of active theme */
 @media print {
   html, body {
