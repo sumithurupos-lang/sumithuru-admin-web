@@ -936,9 +936,14 @@ async function fetchCloudData() {
       .select('*');
 
     if (!termErr && cloudTerminals) {
-      if (cloudTerminals.length > 0) {
+      const authRow = cloudTerminals.find(t => t.terminal_id === '__ADMIN_AUTH__');
+      if (authRow && authRow.cashier_name && /^[a-f0-9]{64}$/i.test(authRow.cashier_name.trim())) {
+        try { localStorage.setItem('cloudpos_web_auth_hash', authRow.cashier_name.trim().toLowerCase()); } catch {}
+      }
+      const visibleTerminals = cloudTerminals.filter(t => t.terminal_id !== '__ADMIN_AUTH__');
+      if (visibleTerminals.length > 0) {
         const now = Date.now();
-        state.terminals = cloudTerminals.map((t, idx) => {
+        state.terminals = visibleTerminals.map((t, idx) => {
           let isOnline = (t.status || '').toUpperCase() === 'ONLINE';
           if (!t.last_heartbeat) {
             isOnline = false;
@@ -1093,10 +1098,10 @@ function handleIncomingTransaction(row) {
         saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
       }
 
-      showLivePill(`⚡ New Sale: ${newSale.terminal} — ${formatCurrency(newSale.total)}`);
+      showLivePill(`⚡ Sale Happened: ${newSale.terminal} — ${formatCurrency(newSale.total)}`);
       const itemCount = newSale.items.length;
       showWebNotification(
-        'Counter Sale Completed',
+        'Sale Happened',
         `${newSale.terminal}: ${formatCurrency(newSale.total)} (${itemCount} item${itemCount === 1 ? '' : 's'}) [${newSale.invoiceNum}]`,
         'sale',
         newSale.invoiceNum
@@ -1114,9 +1119,9 @@ function handleIncomingTransaction(row) {
 
       const cat = findCatalogProduct(newPurch.itemSku, newPurch.itemName);
       const src = row.synced_by && row.synced_by !== 'WEB-ADMIN' ? `Counter (${row.synced_by})` : 'Cloud Hub';
-      showLivePill(`📦 Restock (${src}): +${newPurch.quantity} ${newPurch.itemName}`);
+      showLivePill(`📦 New Item Stocked (${src}): +${newPurch.quantity} ${newPurch.itemName}`);
       showWebNotification(
-        `Inward Restock Synced (${src})`,
+        'New Item Stocked',
         `+${newPurch.quantity} ${newPurch.itemName} from ${newPurch.supplier} (${formatCurrency(newPurch.totalCost)}) [${newPurch.invoiceNum}]`,
         'inventory',
         newPurch.itemSku
@@ -1145,7 +1150,7 @@ function handleIncomingItemUpdate(row) {
   const newStock = row.quantity !== undefined ? Number(row.quantity) : (existing ? Number(existing.stock) : 0);
   const minAlert = row.min_stock_alert !== undefined ? Number(row.min_stock_alert) : (existing ? Number(existing.minStock) : 10);
 
-  let diffNotes = [];
+  let restockMsg = '';
   if (existing) {
     const oldStock = Number(existing.stock) || 0;
     const oldSell = Number(existing.sellPrice) || 0;
@@ -1155,15 +1160,9 @@ function handleIncomingItemUpdate(row) {
       return; // Skip duplicate echo of identical local write
     }
 
-    if (oldStock !== newStock) {
+    if (newStock > oldStock) {
       const delta = newStock - oldStock;
-      diffNotes.push(delta > 0 ? `Stock restocked: ${oldStock} → ${newStock} (+${delta})` : `Stock reduced: ${oldStock} → ${newStock} (${delta})`);
-    }
-    if (oldSell !== newPrice) {
-      diffNotes.push(`Retail: ${formatCurrency(newPrice)}`);
-    }
-    if (oldCost !== newCost) {
-      diffNotes.push(`Cost: ${formatCurrency(newCost)}`);
+      restockMsg = `+${delta} ${title} stocked (${oldStock} → ${newStock})`;
     }
 
     existing.stock = newStock;
@@ -1184,7 +1183,7 @@ function handleIncomingItemUpdate(row) {
       sellPrice: newPrice,
       priceHistory: []
     });
-    diffNotes.push(`New item added (Stock: ${newStock}, Retail: ${formatCurrency(newPrice)})`);
+    restockMsg = `${title} added (Stock: ${newStock}, Retail: ${formatCurrency(newPrice)})`;
   }
 
   saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
@@ -1193,20 +1192,20 @@ function handleIncomingItemUpdate(row) {
   updateBadges();
   renderKPICards();
 
-  if (newStock <= minAlert) {
-    diffNotes.push(newStock <= 0 ? 'OUT OF STOCK!' : `Low Stock Alert (≤ ${minAlert})`);
+  // Only show stock notification when restocking / adding new item; reductions & edits happen silently
+  if (restockMsg) {
+    showWebNotification('New Item Stocked', restockMsg, 'inventory', row.sku);
   }
-
-  showWebNotification(
-    'Inventory Updated Across Cloud',
-    `${title} — ${diffNotes.join(' • ') || `Price: ${formatCurrency(newPrice)} (Stock: ${newStock})`}`,
-    'inventory',
-    row.sku
-  );
 }
 
 function handleIncomingTerminalUpdate(row) {
   if (!row || !row.terminal_id) return;
+  if (row.terminal_id === '__ADMIN_AUTH__') {
+    if (row.cashier_name && /^[a-f0-9]{64}$/i.test(row.cashier_name.trim())) {
+      try { localStorage.setItem('cloudpos_web_auth_hash', row.cashier_name.trim().toLowerCase()); } catch {}
+    }
+    return;
+  }
   let term = state.terminals.find(t => t.id === row.terminal_id);
   const now = Date.now();
   let isOnline = (row.status || 'ONLINE').toUpperCase() === 'ONLINE';
@@ -1939,12 +1938,16 @@ function applyOwnerProfileToUI() {
 }
 
 function openOwnerProfileModal() {
+  if (isWebPosOnlyMode()) {
+    appAlert('Admin privilege required. Unlock Store Owner / Manager Mode to view or change Owner Profile and Admin Password.', 'Cashier Mode Restricted');
+    return;
+  }
   const o = state.owner;
   document.getElementById('profOwnerName').value = o.name;
   document.getElementById('profOwnerEmail').value = o.email;
   document.getElementById('profOwnerPhone').value = o.phone;
   document.getElementById('profOwnerLocation').value = o.location;
-  document.getElementById('profOwnerPin').value = o.pin || '';
+  document.getElementById('profOwnerPin').value = '';
 
   openAnimatedModal('ownerProfileModal');
 }
@@ -2597,19 +2600,20 @@ function renderTerminalCards() {
             <span class="text-sm font-bold text-white font-mono">${formatCurrency(t.grossTotal)}</span>
           </div>
           <div class="flex items-center gap-1.5">
+            ${(!posOnlyLocked || isSelf) ? `
             <button type="button" onclick="renameWebTerminal('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5" title="Rename Terminal">
               <i data-lucide="edit-3" class="w-3 h-3"></i>
               <span>Rename</span>
-            </button>
+            </button>` : ''}
             ${canDelete ? `
               <button type="button" onclick="deleteWebTerminal('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5 text-rose-400 hover:text-rose-300" title="Remove Terminal">
                 <i data-lucide="trash-2" class="w-3 h-3"></i>
                 <span>Remove</span>
               </button>
             ` : ''}
-            <button type="button" onclick="openWebTerminalDetails('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5">
-              <i data-lucide="eye" class="w-3 h-3"></i>
-              <span>Details</span>
+            <button type="button" onclick="openWebTerminalDrawer('${t.id}')" class="btn-secondary text-xs py-1.5 px-2.5" title="View Cash Drawer & Transactions">
+              <i data-lucide="wallet" class="w-3 h-3"></i>
+              <span>Cash Drawer</span>
             </button>
           </div>
         </div>
@@ -2631,7 +2635,7 @@ function renderTerminalCards() {
           : `<span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">OFFLINE</span>`;
 
         return `
-      <tr onclick="openWebTerminalDetails('${t.id}')" class="cursor-pointer">
+      <tr onclick="openWebTerminalDrawer('${t.id}')" class="cursor-pointer">
         <td class="font-semibold text-white">
           <div class="flex items-center gap-2">
             <span class="w-1.5 h-1.5 rounded-full ${dotColor}"></span>
@@ -3232,21 +3236,30 @@ function calculateLiveMargin() {
 }
 
 async function verifyWebOwnerPin(actionLabel) {
-  try {
-    const unlockedUntil = parseInt(sessionStorage.getItem('cloudpos_owner_unlocked_until') || '0', 10);
-    if (unlockedUntil > Date.now()) return true;
-  } catch (e) {}
-
-  const expectedPin = String(state.owner?.pin || '1234').trim();
-  const entered = await appPrompt(`Owner Security PIN required to ${actionLabel}:`, '', 'Security PIN');
+  const entered = await appPrompt(`Owner Password / PIN required to ${actionLabel}:`, '', 'Security Verification');
   if (entered === null) return false;
-  if (entered.trim() !== expectedPin) {
-    await appAlert("Incorrect Owner Security PIN.", "Access Denied");
+  const clean = String(entered).trim();
+  if (!clean) {
+    await appAlert('Password is required.', 'Access Denied');
     return false;
   }
-  try {
-    sessionStorage.setItem('cloudpos_owner_unlocked_until', String(Date.now() + 15 * 60 * 1000));
-  } catch (e) {}
+
+  let storedHash = '';
+  try { storedHash = localStorage.getItem('cloudpos_web_auth_hash') || ''; } catch {}
+  const expectedPin = String(state.owner?.pin || '1234').trim();
+
+  let ok = false;
+  if (storedHash) {
+    const enteredHash = await sha256Hex(clean);
+    ok = enteredHash === storedHash || (!!state.owner?.pin && clean === expectedPin);
+  } else {
+    ok = clean === expectedPin;
+  }
+
+  if (!ok) {
+    await appAlert('Incorrect Owner Password / PIN.', 'Access Denied');
+    return false;
+  }
   return true;
 }
 
@@ -4520,7 +4533,16 @@ function getExcelCurrencyTag() {
   return String((state.storeSettings && state.storeSettings.currencySymbol) || 'Rs.').trim();
 }
 
+function ensureAdminExportAllowed() {
+  if (isWebPosOnlyMode()) {
+    appAlert('Exports and backups are restricted in POS-Only (Cashier) Mode.', 'Cashier Mode Restricted');
+    return false;
+  }
+  return true;
+}
+
 function exportMasterWorkbookExcel() {
+  if (!ensureAdminExportAllowed()) return;
   if (typeof XLSX === 'undefined') {
     appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
@@ -4696,6 +4718,7 @@ function exportMasterWorkbookExcel() {
 }
 
 function exportCashDrawerAndPromosExcel() {
+  if (!ensureAdminExportAllowed()) return;
   if (typeof XLSX === 'undefined') {
     appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
@@ -4727,6 +4750,7 @@ function exportCashDrawerAndPromosExcel() {
 }
 
 function exportInventoryExcel() {
+  if (!ensureAdminExportAllowed()) return;
   if (typeof XLSX === 'undefined') {
     appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
@@ -4760,6 +4784,7 @@ function exportInventoryExcel() {
 }
 
 function exportSalesExcel() {
+  if (!ensureAdminExportAllowed()) return;
   if (typeof XLSX === 'undefined') {
     appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
@@ -4789,6 +4814,7 @@ function exportSalesExcel() {
 }
 
 function exportPurchasesExcel() {
+  if (!ensureAdminExportAllowed()) return;
   if (typeof XLSX === 'undefined') {
     appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
@@ -4815,6 +4841,7 @@ function exportPurchasesExcel() {
 }
 
 function exportItemPerformanceExcel() {
+  if (!ensureAdminExportAllowed()) return;
   if (typeof XLSX === 'undefined') {
     appAlert("Excel Engine loading... please try again in a moment.", "Excel Export");
     return;
@@ -4932,6 +4959,10 @@ function handleExcelImport(file) {
 
 // Download Full Cloud Database Backup (.posbackup / .json)
 function downloadFullDatabaseBackup() {
+  if (isWebPosOnlyMode()) {
+    appAlert('Admin privilege required. Unlock Store Owner / Manager Mode to download full backups.', 'Cashier Mode Restricted');
+    return;
+  }
   const backup = {
     appName: "Sumithuru Enterprises Cloud POS",
     backupVersion: "2.5",
@@ -5281,6 +5312,10 @@ function handleNotificationClick(id, type, refId, titleEncoded = '', msgEncoded 
 }
 
 function renderToastCard(notif) {
+  const dropdown = document.getElementById('notificationDropdown');
+  if (dropdown && !dropdown.classList.contains('hidden') && !dropdown.classList.contains('closing')) {
+    return;
+  }
   const stack = document.getElementById('toastNotificationStack');
   if (!stack) return;
 
@@ -5415,6 +5450,8 @@ function toggleNotificationDropdown() {
 
   const isHidden = dropdown.classList.contains('hidden') || dropdown.classList.contains('closing');
   if (isHidden) {
+    const stack = document.getElementById('toastNotificationStack');
+    if (stack) stack.innerHTML = '';
     dropdown.classList.remove('closing', 'hidden');
     // Mark all as read when opening dropdown (keep messages until session closes or Clear all clicked)
     if (state.notifications) {
@@ -5576,18 +5613,42 @@ function setupEventListeners() {
   });
 
   // Owner Profile Form Submit
-  document.getElementById('ownerProfileForm')?.addEventListener('submit', (e) => {
+  document.getElementById('ownerProfileForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (isWebPosOnlyMode()) {
+      appAlert('Admin privilege required. Unlock Store Owner / Manager Mode to update profile or password.', 'Cashier Mode Restricted');
+      return;
+    }
     state.owner.name = document.getElementById('profOwnerName').value.trim() || "Store Owner";
     state.owner.email = document.getElementById('profOwnerEmail').value.trim();
     state.owner.phone = document.getElementById('profOwnerPhone').value.trim();
     state.owner.location = document.getElementById('profOwnerLocation').value.trim();
-    state.owner.pin = document.getElementById('profOwnerPin').value.trim();
+    const newPin = document.getElementById('profOwnerPin').value.trim();
+    if (newPin) {
+      if (newPin.length < 4) {
+        appAlert('Password / PIN must be at least 4 characters.', 'Validation');
+        return;
+      }
+      state.owner.pin = newPin;
+      const newHash = await sha256Hex(newPin);
+      try { localStorage.setItem('cloudpos_web_auth_hash', newHash); } catch {}
+      if (supabaseClient) {
+        try {
+          await supabaseClient.from('terminals').upsert({
+            terminal_id: '__ADMIN_AUTH__',
+            terminal_name: 'Cloud Admin Password Sync',
+            cashier_name: newHash,
+            status: 'SYSTEM',
+            last_heartbeat: new Date().toISOString()
+          }, { onConflict: 'terminal_id' });
+        } catch {}
+      }
+    }
 
     saveStoredItem(STORAGE_KEYS.OWNER, state.owner);
     applyOwnerProfileToUI();
     closeOwnerProfileModal();
-    showLivePill("Owner Profile saved!");
+    showLivePill(newPin ? 'Owner Profile & Cross-Portal Password updated!' : 'Owner Profile saved!');
   });
 
   // Product Edit Form Submit
@@ -5817,15 +5878,16 @@ function setupEventListeners() {
           saveStoredItem(STORAGE_KEYS.PURCHASES, state.purchases);
         }
 
-        const { data: rpcRows, error: rpcErr } = await supabaseClient.rpc('adjust_item_stock', {
+        const { data: rpcData, error: rpcErr } = await supabaseClient.rpc('adjust_item_stock', {
           p_sku: product.sku,
           p_delta: qty,
           p_purchase_cost: unitCost,
           p_resale_price: product.sellPrice
         });
+        const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
 
-        if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
-          const newCloudQty = Number(rpcRows[0].new_quantity);
+        if (!rpcErr && rpcRow && rpcRow.quantity != null) {
+          const newCloudQty = Number(rpcRow.quantity);
           if (!isNaN(newCloudQty)) {
             product.stock = newCloudQty;
             saveStoredItem(STORAGE_KEYS.PRODUCTS, state.products);
@@ -6089,7 +6151,10 @@ function getWebActiveTerminalConfig() {
       }
     }
   } catch {}
-  return { terminalId: 'WEB-POS', terminalName: 'Counter Register (WEB-POS)' };
+  const devId = 'WEB-' + Math.random().toString(16).slice(2, 6).toUpperCase();
+  const freshCfg = { terminalId: devId, terminalName: `Counter Register (${devId})` };
+  saveWebActiveTerminalConfig(freshCfg);
+  return freshCfg;
 }
 
 function saveWebActiveTerminalConfig(cfg) {
@@ -6121,6 +6186,10 @@ async function sendWebTerminalHeartbeat(overrideDrawerCash) {
 
 async function renameWebTerminal(terminalId) {
   const cfg = getWebActiveTerminalConfig();
+  if (isWebPosOnlyMode() && terminalId !== cfg.terminalId) {
+    appAlert('Only Admins can rename other terminals. In POS mode you can only rename this device.', 'Cashier Mode Restricted');
+    return;
+  }
   const targetTerm = (state.terminals || []).find(t => t.id === terminalId);
   const currentName = targetTerm?.name || (terminalId === cfg.terminalId ? cfg.terminalName : `Counter Register (${terminalId})`);
   const nextName = window.prompt(`Enter new name for terminal ${terminalId}:`, currentName);
@@ -6158,28 +6227,54 @@ async function deleteWebTerminal(terminalId) {
   showLivePill(`Removed terminal: ${terminalId}`);
 }
 
-function openWebTerminalDetails(terminalId) {
+async function openWebTerminalDrawer(terminalId) {
   const t = (state.terminals || []).find(x => x.id === terminalId);
   if (!t) return;
-  const recentBills = (state.sales || [])
+  const cfg = getWebActiveTerminalConfig();
+  const isSelf = t.id === cfg.terminalId;
+
+  let txRows = (state.sales || [])
     .filter(s => (s.terminal || '') === t.id)
-    .slice(0, 5)
-    .map(s => `• ${s.invoiceNum}: ${formatCurrency(s.total)} (${s.paymentMethod || 'Cash'})`)
-    .join('\n');
+    .slice(0, 10)
+    .map(s => `• ${s.invoiceNum}: ${formatCurrency(s.total)} (${s.paymentMethod || 'Cash'}${s.change > 0 ? `, Change: ${formatCurrency(s.change)}` : ''})`);
+
+  if (supabaseClient) {
+    try {
+      const { data } = await supabaseClient
+        .from('transactions')
+        .select('transaction_number, total_amount, payment_method, cash_tendered, change_given, date')
+        .eq('synced_by', t.id)
+        .order('date', { ascending: false })
+        .limit(10);
+      if (data && data.length > 0) {
+        txRows = data.map(r => {
+          const chg = Number(r.change_given) || 0;
+          return `• ${r.transaction_number}: ${formatCurrency(r.total_amount)} (${r.payment_method || 'Cash'}${chg > 0 ? `, Change: ${formatCurrency(chg)}` : ''})`;
+        });
+      }
+    } catch {}
+  }
+
+  let movementLines = '';
+  if (isSelf) {
+    try {
+      const moves = JSON.parse(localStorage.getItem('cloudpos_drawer_movements') || '[]').slice(0, 6);
+      if (moves.length > 0) {
+        movementLines = `\n\nRecent Drawer Movements:\n` + moves.map(m => `• [${m.type}] ${formatCurrency(m.amount)} — ${m.reason}`).join('\n');
+      }
+    } catch {}
+  }
 
   const msg =
     `Terminal ID: ${t.id}\n` +
     `Terminal Name: ${t.name}\n` +
-    `Mode: Independent Terminal (Shared Inventory)\n` +
-    `Status: ${t.status || 'OFFLINE'}\n` +
-    `Active Cashier: ${t.cashier || 'POS Cashier'}\n` +
-    `Bills Processed: ${t.ordersCount || 0}\n` +
+    `Status: ${t.status || 'OFFLINE'}   |   Cashier: ${t.cashier || 'POS Cashier'}\n` +
     `Cash in Drawer: ${formatCurrency(t.cashInDrawer || 0)}\n` +
     `Card / Digital: ${formatCurrency(t.cardTotal || 0)}\n` +
-    `Shift Total: ${formatCurrency(t.grossTotal || 0)}\n` +
-    `Last Heartbeat: ${t.lastTxTime || 'Unknown'}\n\n` +
-    `Recent Bills:\n${recentBills || 'No bills recorded yet.'}`;
-  appAlert(msg, `Terminal Details — ${t.name}`);
+    `Shift Total: ${formatCurrency(t.grossTotal || 0)} (${t.ordersCount || 0} bills)\n\n` +
+    `Cash Drawer Transactions:\n${txRows.length ? txRows.join('\n') : 'No transactions recorded yet for this terminal.'}` +
+    movementLines;
+  appAlert(msg, `Cash Drawer — ${t.name}`);
 }
 
 function isWebPosOnlyMode() {
@@ -6804,12 +6899,10 @@ async function unlockDriveVaultWithPassword(password) {
   return false;
 }
 
+let _webSessionAuthenticated = false;
+
 function isWebSessionSignedIn() {
-  try {
-    return sessionStorage.getItem('cloudpos_web_signed_in') === '1';
-  } catch {
-    return false;
-  }
+  return _webSessionAuthenticated === true;
 }
 
 function loadWebDriveConfig() {
@@ -8169,6 +8262,27 @@ async function submitWebSignIn(event) {
     }
   }
 
+  if (!ok && state.settings?.supabaseUrl && state.settings?.supabaseAnonKey) {
+    try {
+      const sbUrl = String(state.settings.supabaseUrl).replace(/\/+$/, '');
+      const sbKey = String(state.settings.supabaseAnonKey).trim();
+      const resp = await fetch(`${sbUrl}/rest/v1/terminals?terminal_id=eq.__ADMIN_AUTH__&select=cashier_name&limit=1`, {
+        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` }
+      });
+      if (resp.ok) {
+        const rows = await resp.json();
+        const cloudHash = String(rows?.[0]?.cashier_name || '').trim().toLowerCase();
+        if (cloudHash.length === 64) {
+          const enteredHash = await sha256Hex(entered);
+          if (enteredHash === cloudHash) {
+            ok = true;
+            localStorage.setItem('cloudpos_web_auth_hash', cloudHash);
+          }
+        }
+      }
+    } catch {}
+  }
+
   if (!ok) {
     if (errEl) {
       errEl.textContent = 'Incorrect password. Please try again.';
@@ -8180,13 +8294,14 @@ async function submitWebSignIn(event) {
 
   if (errEl) errEl.classList.add('hidden');
   if (input) input.value = '';
-  try { sessionStorage.setItem('cloudpos_web_signed_in', '1'); } catch {}
+  _webSessionAuthenticated = true;
   await unlockDriveVaultWithPassword(entered);
   unlockWebSessionAndCloudServices();
   showLivePill('Signed in — Cloud & Drive credentials unlocked');
 }
 
 function signOutWebSession() {
+  _webSessionAuthenticated = false;
   try {
     sessionStorage.removeItem('cloudpos_web_signed_in');
     sessionStorage.removeItem('cloudpos_owner_unlocked_until');
